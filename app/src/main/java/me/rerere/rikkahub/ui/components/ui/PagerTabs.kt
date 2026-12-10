@@ -5,6 +5,8 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -25,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,47 +64,50 @@ internal fun PagerTabs(
         requesters[selectedIndex].bringIntoView()
     }
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(contentPadding)
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        tabs.fastForEachIndexed { index, tab ->
-            val selected = index == selectedIndex
-            ToggleButton(
-                checked = selected,
-                onCheckedChange = {
-                    if (!selected) scope.launch { pagerState.animateScrollToPage(index) }
-                },
-                modifier = Modifier
-                    .bringIntoViewRequester(requesters[index])
-                    .semantics { role = Role.Tab },
-                colors = ToggleButtonDefaults.colors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                ),
-            ) {
-                AnimatedVisibility(
-                    visible = selected,
-                    enter = expandHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeIn(),
-                    exit = shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(),
+    // 本项目：分页面标签栏保持默认 BringIntoView 行为，不受输入框防跳顶逻辑影响
+    CompositionLocalProvider(LocalBringIntoViewSpec provides remember { object : BringIntoViewSpec {} }) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(contentPadding)
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            tabs.fastForEachIndexed { index, tab ->
+                val selected = index == selectedIndex
+                ToggleButton(
+                    checked = selected,
+                    onCheckedChange = {
+                        if (!selected) scope.launch { pagerState.animateScrollToPage(index) }
+                    },
+                    modifier = Modifier
+                        .bringIntoViewRequester(requesters[index])
+                        .semantics { role = Role.Tab },
+                    colors = ToggleButtonDefaults.colors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    ),
                 ) {
-                    Row {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = null,
-                            modifier = Modifier.size(ToggleButtonDefaults.IconSize),
-                        )
-                        Spacer(Modifier.width(ToggleButtonDefaults.IconSpacing))
+                    AnimatedVisibility(
+                        visible = selected,
+                        enter = expandHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeIn(),
+                        exit = shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(),
+                    ) {
+                        Row {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(ToggleButtonDefaults.IconSize),
+                            )
+                            Spacer(Modifier.width(ToggleButtonDefaults.IconSpacing))
+                        }
                     }
+                    Text(
+                        text = tab.label,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
-                Text(
-                    text = tab.label,
-                    maxLines = 1,
-                    softWrap = false,
-                )
             }
         }
     }

@@ -1,25 +1,16 @@
 package me.rerere.rikkahub.data.remote
 
 import me.rerere.rikkahub.data.model.Sponsor
-import me.rerere.rikkahub.utils.JsonInstant
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import retrofit2.Retrofit
-import retrofit2.converter.kotlinx.serialization.asConverterFactory
-import retrofit2.http.GET
 
 interface SponsorAPI {
-    @GET("/sponsors")
     suspend fun getSponsors(): List<Sponsor>
 
     companion object {
-        fun create(httpClient: OkHttpClient): SponsorAPI {
-            return Retrofit.Builder()
-                .client(httpClient)
-                .baseUrl("https://sponsors.rikka-ai.com")
-                .addConverterFactory(JsonInstant.asConverterFactory("application/json".toMediaType()))
-                .build()
-                .create(SponsorAPI::class.java)
-        }
+        /** 社区衍生版不拉取上游赞助商列表，直接返回空列表。 */
+        fun create(@Suppress("UNUSED_PARAMETER") httpClient: OkHttpClient): SponsorAPI =
+            object : SponsorAPI {
+                override suspend fun getSponsors(): List<Sponsor> = emptyList()
+            }
     }
 }

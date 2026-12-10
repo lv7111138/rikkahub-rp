@@ -1,100 +1,66 @@
 <div align="center">
   <img src="docs/icon.png" alt="App 图标" width="100" />
-  <h1>RikkaHub</h1>
+  <h1>RikkaHub RP</h1>
 
-一个原生Android LLM 聊天客户端，支持切换不同的供应商进行聊天 🤖💬
+  基于 [RikkaHub](https://github.com/rikkahub/rikkahub) 的非官方社区衍生版，专注原生 Android 端的 AI 角色扮演与长篇叙事体验。
 
-[English](README.md) | [繁體中文](README_ZH_TW.md) | 简体中文
-
-点击链接加入群聊 👉 [【RikkaHub】](https://qm.qq.com/q/I8MSU0FkOu)
-
+  [English](README.md) | 简体中文
 </div>
-
-<div align="center">
-  <img src="docs/img/poster.png" alt="RikkaHub" width="800" />
-</div>
-
-
-## 🚀 下载
-
-🔗 [前往官网下载](https://rikka-ai.com/download)（推荐）
-
-🔗 [前往 Google Play 下载](https://play.google.com/store/apps/details?id=me.rerere.rikkahub)
-
-> [!WARNING]
-> RikkaHub 存在许多 fork 版本，fork 版本出现问题与 RikkaHub 无关，请谨慎使用 fork 版本，避免隐私泄露或者过度索要权限问题。
-
-## 💖 赞助商
-
-| 赞助商 | 介绍 |
-|:---:|:---|
-| <img src="docs/sponsors/yuncai.png" alt="云彩 AI" width="120" /><br /><b><a href="https://yuncai.chat/sign-up?utm_source=rik">云彩 AI☁️</a></b> | <b>云彩 AI — 让每一次心动，都在云彩相逢</b><br />站内主打 <b>AI RP（AI 角色扮演）</b>，稳定提供 <b>Claude、Gemini</b>，更有<b>自部署 DeepSeek 毫无限制</b>，畅聊无阻！价格实惠，<b>入站即送免费额度</b> 👉 <a href="https://yuncai.chat/sign-up?utm_source=rik">点击立即体验</a> |
-| <img src="docs/sponsors/cheapai.png" alt="CheapAI" width="50" /><br /><b><a href="https://cheapai.info/sign-up?utm_source=rik">CheapAI💸</a></b> | <b>CheapAI — 人如其名，把 API 价格打下来</b><br />独创<b>动态倍率</b>机制，随号池实时调价，花更少的钱跑更多 Token。预算有限直接冲高折扣的<b>跌破底价</b>；需要高稳也有<b>Pro / 官 Key 分组</b>可选，支持多种便捷支付 👉 <a href="https://cheapai.info/sign-up?utm_source=rik">立马省钱</a> |
-| <img src="docs/sponsors/sta1n.png" alt="STA1N API" width="50" /><br /><b><a href="https://sta1n.ai">STA1N API🍪</a></b> | 感谢<a href="https://sta1n.ai">STA1N API</a>对本项目的赞助！主营 RP 的站。 |
-| <img src="docs/sponsors/api-mart.png" alt="APIMart" width="50" /><br /><b><a href="https://go.apimart.ai/gh-rikkahub">APIMart</a></b> | 感谢 APIMart 赞助了本项目！APIMart 是专注 AI 图片/视频生成的低价 API 平台，GPT-Image-2 低至 $0.006/张，1 美元可出图 160+ 张。图片、视频一套异步 API 通吃，提交任务拿 ID、回调取结果，跑批万张不超时、换模型不改代码。按量付费、无月费，通过<a href="https://go.apimart.ai/gh-rikkahub">此注册链接</a>注册即可开用。 |
-| <img src="docs/sponsors/naapi.png" alt="钠API" width="50" /><br /><b><a href="https://naapi.cc/register?aff=rikkahub">钠API</a></b> | 感谢<a href="https://naapi.cc/register?aff=rikkahub">钠API</a>对本项目的赞助！钠API（naapi.cc）是 OpenAI 兼容的 LLM 网关，以优惠价格提供 OpenAI、Anthropic、Google 等 300+ 模型访问。一个 base URL 加一个 key 即可接入；多线路冗余、自动故障切换，长链路 SSE 不中断；按量付费、充值额度 1:1，无订阅、无隐藏加价。 |
-| <img src="docs/sponsors/maru.png" alt="MaruCode" width="50" /><br /><b><a href="https://api.muteki.site/register?aff=Rikkahub&promo=Rikkahub">MaruCode</a></b> | <b><a href="https://api.muteki.site/register?aff=Rikkahub&promo=Rikkahub">MaruCode</a></b> 是一家偶尔做做慈善的小破站 API，自营号池，主要提供 Codex、Claude Code、GPT Image 等主流模型，支持 Websocket 协议，明码标价(Codex 0.25x, CC 1.5x)，透明汇率(1:1)，<a href="https://api.muteki.site/register?aff=Rikkahub&promo=Rikkahub">新用户注册送 2 刀</a>。<a href="https://images-2.muteki.site">生图工作台🖼️</a> |
-
-## ✨ 功能特色
-
-- 🎨 现代化安卓APP设计（Material 3 Expressive / 预测性返回）
-- 📦 工作区：基于 proot 的 Linux 智能体环境
-- 📱 Phone Use：让 AI 操控手机
-- 🎬 媒体生成（图片、视频）
-- 🔄 多种类型的供应商支持，自定义 API / URL / 模型（目前支持 OpenAI、Google、Anthropic）
-- 🖥️ Web多端访问支持
-- 🛠️ MCP 与 Skills 支持
-- 📝 Markdown 渲染（支持代码高亮、数学公式、表格、Mermaid）
-- 🔍 搜索功能（Exa、Tavily、Zhipu、LinkUp、Brave、Perplexity、..）
-- 🧩 Prompt 变量（模型名称、时间等）
-- 🤳 二维码导出和导入提供商
-- 🤖 智能体自定义
-- 🧠 基于文件的记忆
-- 📝 AI翻译
-- 🌐 自定义HTTP请求头和请求体
-- 💌 SillyTavern 角色卡导入
-
-## ✨ 开发
 
 > [!IMPORTANT]
-> 本项目不接受 Pull Request（PR）。
+> **非官方社区衍生版声明**
+> 本仓库（`lv7111138/rikkahub-rp`）是基于上游 [RikkaHub](https://github.com/rikkahub/rikkahub) 按 **AGPL-3.0** 协议二次开发的非官方社区衍生版，**与官方 RikkaHub 项目无任何隶属或合作关系**。
+> **请勿向官方 RikkaHub 仓库反馈本分支的任何问题或功能建议。**
+> 本应用使用独立包名（`io.github.lv7111138.rikkahub.rp`），可与官方版 RikkaHub 在同一设备上共存安装。
 
-本项目使用[Android Studio](https://developer.android.com/studio)开发。
+## ✨ 核心增强特性
 
-技术栈文档:
+在继承上游 RikkaHub 的 Material 3 Expressive 界面、多模型服务商、MCP/Skills、工作区与本地记忆等能力基础上，**RikkaHub RP** 重点增强了以下功能：
 
-- [Kotlin](https://kotlinlang.org/) (开发语言)
-- [Koin](https://insert-koin.io/) (依赖注入)
-- [Jetpack Compose](https://developer.android.com/jetpack/compose) (UI 框架)
-- [DataStore](https://developer.android.com/topic/libraries/architecture/datastore?hl=zh-cn#preferences-datastore) (
-  偏好数据存储)
-- [Room](https://developer.android.com/training/data-storage/room) (数据库)
-- [Coil](https://coil-kt.github.io/coil/) (图片加载)
-- [Material 3 Expressive](https://m3.material.io/) (UI 设计)
-- [Navigation 3](https://developer.android.com/guide/navigation/navigation-3) (导航)
-- [Okhttp](https://square.github.io/okhttp/) (HTTP 客户端)
-- [kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization) (Json序列化)
+- **酒馆生态兼容**：支持 SillyTavern V2/V3 角色卡（PNG / JSON）导入与导出、预设导入、世界书（全局与单条目触发/深度/扫描配置）以及三态作用域消息正则（仅显示 / 仅发送 / 双层生效）。
+- **宏引擎**：支持动态宏渲染与变量持久化（`setvar`/`getvar`、缓存友好时间宏等），贯穿提示词与世界书。
+- **滚动压缩与本地混合召回**：对话变长后后台生成四栏结构化滚动摘要，界面完整保留原文、请求自动替换为纪要；并支持本地向量 + BM25 + 可选精排（Rerank）混合检索早期原文碎片。
+- **戏外剧情辅助工具**：
+  - 支持 **剧情助手（问剧情）**、**剧情参谋与节拍列表**、**故事大纲与大纲参谋**、**小剧场**（朋友圈 / 论坛 / 日记 / 弹幕）以及 **选段校正**（局部精修）。
+  - 支持 **内联行动选项** 与可选的两轮 **二次生成**（初稿 → 审稿分析 → 重写终稿，以多分支保存）。
+- **沉浸式展示**：支持对白与旁白染色、角色立绘动态背景切换。
+- **零遥测与无配置构建**：已彻底移除 Firebase Analytics / Crashlytics 依赖，并禁用上游官方自更新与赞助商接口；克隆仓库即可直接编译，无需 `google-services.json`。
 
-> [!TIP]
-> 你需要在 `app` 文件夹下添加 `google-services.json` 文件才能构建应用。
+详细使用说明请查阅 [docs/USER_GUIDE.md](docs/USER_GUIDE.md)。
 
-## 💰 捐赠
+## 🛠️ 从源码编译
 
-* [Ko-fi](https://ko-fi.com/reovodev)
-* [爱发电](https://afdian.com/a/reovo)
+Debug 构建无需 `google-services.json` 或任何私有密钥，克隆即可编译。
 
-## ⭐ Star History
+- **环境要求**：JDK 17+、Android SDK（`compileSdk 37`）、Android Studio 或 Gradle 命令行。
+- **克隆并编译 Debug APK**：
+  ```bash
+  git clone https://github.com/lv7111138/rikkahub-rp.git
+  cd rikkahub-rp
+  ./gradlew :app:assembleGithubDebug
+  ```
+- **运行单元测试**：
+  ```bash
+  ./gradlew :app:testGithubDebugUnitTest
+  ```
+- **Release 签名配置（可选）**：
+  在项目根目录创建 `local.properties` 并填入自有签名密钥信息：
+  ```properties
+  storeFile=/path/to/your.keystore
+  storePassword=your_store_password
+  keyAlias=your_key_alias
+  keyPassword=your_key_password
+  ```
+  随后执行 `./gradlew :app:assembleGithubRelease`。
 
-如果喜欢这个项目，请给个Star ⭐
+## 🙏 上游致谢
 
-<a href="https://www.star-history.com/?type=date&repos=re-ovo%2Frikkahub">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=re-ovo/rikkahub&type=date&theme=dark&legend=top-left&sealed_token=qSytWeq7LkzQQViTjK0MYlvvA_qkfuwjOxOqgbRpLUZZwok5rO6LXhpVL7Mq-q3o89BfKpzE7g66BCy18H6eiqTsD8czD0J-HejLqmHy-npcvCTHu11wZw" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=re-ovo/rikkahub&type=date&legend=top-left&sealed_token=qSytWeq7LkzQQViTjK0MYlvvA_qkfuwjOxOqgbRpLUZZwok5rO6LXhpVL7Mq-q3o89BfKpzE7g66BCy18H6eiqTsD8czD0J-HejLqmHy-npcvCTHu11wZw" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=re-ovo/rikkahub&type=date&legend=top-left&sealed_token=qSytWeq7LkzQQViTjK0MYlvvA_qkfuwjOxOqgbRpLUZZwok5rO6LXhpVL7Mq-q3o89BfKpzE7g66BCy18H6eiqTsD8czD0J-HejLqmHy-npcvCTHu11wZw" />
- </picture>
-</a>
+- 上游项目：[rikkahub/rikkahub](https://github.com/rikkahub/rikkahub) —— 核心客户端架构、基础 UI 框架与上游原有功能均归功于原项目作者与贡献者。
+
+## ⚠️ 免责声明
+
+本项目按 AGPL-3.0 协议以“按原样（AS-IS）”提供开源客户端软件，不提供任何明示或暗示担保。用户需自行配置合规的 API 服务商、遵守对应平台服务条款，并对自身的数据与提示词内容负责。
 
 ## 📄 许可证
 
-本项目基于 [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0) 开源。
+本项目遵循上游许可，基于 [GNU Affero General Public License v3.0](LICENSE)（AGPL-3.0）开源。

@@ -29,6 +29,8 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.fts.MessageFtsManager
+import me.rerere.rikkahub.data.memory.HistoryRecallGateway
+import me.rerere.rikkahub.data.memory.ProviderManagerHistoryRecallGateway
 import me.rerere.rikkahub.data.remote.ModelsDevUpdater
 import me.rerere.rikkahub.data.remote.RemoteFileStore
 import me.rerere.rikkahub.data.remote.RikkaHubAPI
@@ -41,6 +43,7 @@ import me.rerere.rikkahub.data.sync.S3Sync
 import me.rerere.rikkahub.data.sync.webdav.WebDavSync
 import me.rerere.rikkahub.service.memoryDreamKeepAlive
 import me.rerere.search.SearchService
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -93,12 +96,35 @@ val dataSourceModule = module {
         get<AppDatabase>().memoryConsolidationDao()
     }
 
+    // 本项目：小剧场留档 DAO（漏注册会让 OracleVM 建不出来，一进聊天页就崩）
+    single {
+        get<AppDatabase>().dramaSceneDao()
+    }
+
     single {
         get<AppDatabase>().genMediaDao()
     }
 
     single {
         get<AppDatabase>().messageNodeDao()
+    }
+
+    // 本项目：向量召回分块表（v38 起不再使用；表保留不删，DAO 留着给迁移/清理）
+    single {
+        get<AppDatabase>().messageEmbeddingDao()
+    }
+
+    // 本项目：拍列表 / 参谋历史独立表（Migration_38_39）
+    single { get<AppDatabase>().beatPlanStoreDao() }
+
+    // 本项目：滚动压缩原文碎片表（源 HistoryFragmentDAO，Migration_37_38）
+    single {
+        get<AppDatabase>().historyFragmentDao()
+    }
+
+    // 本项目：召回用的嵌入 / 精排调用面（生产实现走 ProviderManager；源仓库直接调 provider）
+    single<HistoryRecallGateway> {
+        ProviderManagerHistoryRecallGateway(providerManager = get())
     }
 
     single {
@@ -184,6 +210,9 @@ val dataSourceModule = module {
         client = OkHttpClient.Builder()
             .proxySelector(SettingsProxySelector(settingsStore))
             .proxyAuthenticator(SettingsProxyAuthenticator(settingsStore))
+            // 本项目：空闲连接 30 秒就回收。服务端/代理经常会悄悄关掉闲置的 keep-alive 连接，
+            // 默认 5 分钟会继续复用这条死连接，请求发出去收不到响应，只能等读超时或重启 App。
+            .connectionPool(ConnectionPool(5, 30, TimeUnit.SECONDS))
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.MINUTES)
             .writeTimeout(120, TimeUnit.SECONDS)
@@ -233,9 +262,10 @@ val dataSourceModule = module {
             }
             .addNetworkInterceptor(RequestLoggingInterceptor())
             .addInterceptor(AIRequestInterceptor())
+            // 本项目：Release 包关闭 HTTP 头日志拦截器，减少每次请求的日志与内存开销
             .addInterceptor(HttpLoggingInterceptor().apply {
                 redactHeader("Proxy-Authorization")
-                level = HttpLoggingInterceptor.Level.HEADERS
+                level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.HEADERS else HttpLoggingInterceptor.Level.NONE
             })
             .build()
         client.also { SearchService.init(it, get()) }

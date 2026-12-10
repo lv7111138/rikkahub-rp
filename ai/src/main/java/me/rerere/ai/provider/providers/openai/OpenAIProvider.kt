@@ -5,10 +5,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -23,6 +28,8 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderQuota
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.RerankGenerationParams
+import me.rerere.ai.provider.RerankGenerationResult
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.TextGenerationResult
 import me.rerere.ai.provider.runQuotaQuery
@@ -150,8 +157,9 @@ class OpenAIProvider(
             }.mergeCustomBody(params.customBody)
         )
 
+        val baseUrl = providerSetting.baseUrl.trimEnd('/')
         val request = Request.Builder()
-            .url("${providerSetting.baseUrl}/embeddings")
+            .url("$baseUrl/embeddings")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .addHeader("Authorization", "Bearer $key")
             .addHeader("Content-Type", "application/json")
@@ -168,16 +176,97 @@ class OpenAIProvider(
         val data = bodyJson["data"]?.jsonArray ?: error("No data in response")
         val model = bodyJson["model"]?.jsonPrimitive?.contentOrNull ?: params.model.modelId
 
-        val embeddings = data.map { embeddingJson ->
-            val embeddingArray = embeddingJson.jsonObject["embedding"]?.jsonArray
+        // 本项目：若服务端返回的 data item 带 index 且乱序，先按 index 还原原始顺序
+        val indexedEmbeddings = data.mapIndexed { fallbackIndex, element ->
+            val obj = element.jsonObject
+            val idx = (obj["index"] as? JsonPrimitive)?.intOrNull ?: fallbackIndex
+            val embeddingArray = obj["embedding"]?.jsonArray
                 ?: error("No embedding in response")
-            embeddingArray.map { it.jsonPrimitive.content.toFloat() }
+            idx to embeddingArray.map { it.jsonPrimitive.content.toFloat() }
+        }
+        val embeddings = if (indexedEmbeddings.all { it.first in 0 until data.size }) {
+            indexedEmbeddings.sortedBy { it.first }.map { it.second }
+        } else {
+            indexedEmbeddings.map { it.second }
         }
 
         EmbeddingGenerationResult(
             model = model,
             embeddings = embeddings
         )
+    }
+
+    // 本项目：实现标准 /rerank HTTP 请求（兼容硅基流动 / Cohere / Jina / Qwen3-Reranker 等格式）
+    override suspend fun generateRerank(
+        providerSetting: ProviderSetting.OpenAI,
+        params: RerankGenerationParams
+    ): RerankGenerationResult = withContext(Dispatchers.IO) {
+        require(params.documents.isNotEmpty()) { "Rerank documents cannot be empty" }
+        if (params.query.isBlank()) {
+            return@withContext RerankGenerationResult(results = emptyList())
+        }
+
+        val truncatedDocs = params.documents.map { it.take(RERANK_DOCUMENT_MAX_CHARS) }
+        val baseUrl = providerSetting.baseUrl.trimEnd('/')
+        val endpoint = if (baseUrl.endsWith("/rerank")) baseUrl else "$baseUrl/rerank"
+        val merged = mutableListOf<RerankGenerationResult.RerankItem>()
+
+        for (offset in truncatedDocs.indices step RERANK_BATCH_SIZE) {
+            val end = (offset + RERANK_BATCH_SIZE).coerceAtMost(truncatedDocs.size)
+            val batchDocs = truncatedDocs.subList(offset, end)
+            val batchResults = requestRerankBatch(
+                providerSetting = providerSetting,
+                endpoint = endpoint,
+                params = params,
+                documents = batchDocs,
+            )
+            batchResults.forEach { item ->
+                if (item.index in batchDocs.indices) {
+                    merged += item.copy(index = offset + item.index)
+                }
+            }
+        }
+
+        RerankGenerationResult(results = merged)
+    }
+
+    private suspend fun requestRerankBatch(
+        providerSetting: ProviderSetting.OpenAI,
+        endpoint: String,
+        params: RerankGenerationParams,
+        documents: List<String>,
+    ): List<RerankGenerationResult.RerankItem> {
+        val key = keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())
+        val requestBody = json.encodeToString(
+            buildJsonObject {
+                put("model", params.model)
+                put("query", params.query)
+                putJsonArray("documents") {
+                    documents.forEach { add(it) }
+                }
+                params.topN?.let { put("top_n", it.coerceAtMost(documents.size)) }
+                params.instruction?.takeIf { it.isNotBlank() }?.let { put("instruction", it) }
+            }.mergeCustomBody(params.customBody)
+        )
+
+        val request = Request.Builder()
+            .url(endpoint)
+            .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
+            .addHeader("Authorization", "Bearer $key")
+            .addHeader("Content-Type", "application/json")
+            .post(requestBody.toRequestBody("application/json".toMediaType()))
+            .configureReferHeaders(providerSetting.baseUrl)
+            .build()
+
+        val response = client.newCall(request).await()
+        if (!response.isSuccessful) {
+            error("Failed to generate rerank: ${response.code} ${response.body.string()}")
+        }
+
+        val bodyStr = response.body.string()
+        val bodyJson = json.parseToJsonElement(bodyStr) as? JsonObject
+            ?: error("Invalid JSON object in rerank response")
+        return parseRerankResults(bodyJson)
     }
 
     override suspend fun generateImage(
@@ -409,5 +498,27 @@ class OpenAIProvider(
 
     companion object {
         private val SUPPORTED_EDIT_IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp")
+        // 本项目：Rerank 分批上限与单条字符上限（兼容主流 4K token / 100~500 条限额服务商）
+        private const val RERANK_BATCH_SIZE = 100
+        private const val RERANK_DOCUMENT_MAX_CHARS = 2000
+
+        internal fun parseRerankResults(bodyJson: JsonObject): List<RerankGenerationResult.RerankItem> {
+            val rawResults = (bodyJson["results"] as? JsonArray)
+                ?: ((bodyJson["data"] as? JsonObject)?.get("results") as? JsonArray)
+                ?: (bodyJson["data"] as? JsonArray)
+                ?: error("No results in rerank response")
+            return rawResults.mapIndexedNotNull { fallbackIndex, element ->
+                val obj = element as? JsonObject ?: return@mapIndexedNotNull null
+                val index = ((obj["index"] ?: obj["document_index"] ?: obj["documentIndex"]) as? JsonPrimitive)
+                    ?.intOrNull ?: fallbackIndex
+                val score = ((obj["relevance_score"]
+                    ?: obj["relevanceScore"]
+                    ?: obj["score"]
+                    ?: obj["rerank_score"]) as? JsonPrimitive)?.floatOrNull
+                    ?: return@mapIndexedNotNull null
+                if (index < 0 || !score.isFinite()) return@mapIndexedNotNull null
+                RerankGenerationResult.RerankItem(index = index, relevanceScore = score)
+            }
+        }
     }
 }

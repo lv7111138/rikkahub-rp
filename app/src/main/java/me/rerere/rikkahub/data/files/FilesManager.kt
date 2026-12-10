@@ -521,6 +521,7 @@ object FileFolders {
     const val FONTS = "fonts"
     const val TOOL_OUTPUTS = "tool_outputs"
     const val MEDIA_CREATION = "media_creation"
+    const val CHARACTER_BG = "character_bg" // custom: 角色立绘目录（见 CharacterBackgrounds.kt）
     const val CHAT_DRAFTS = "chat_drafts"
 }
 

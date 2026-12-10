@@ -222,6 +222,15 @@ class ConversationSession(
     // 处理状态（如 OCR 识别中）
     val processingStatus = MutableStateFlow<String?>(null)
 
+    /**
+     * 手动压缩任务（本项目自定义功能，对应源仓库同名字段）。
+     *
+     * 与生成任务分开：手动压缩不占生成任务槽，但两者不能同时跑——
+     * 生成中压缩拿到的是「这一轮还没写完」的上下文，压完摘要立刻过期；
+     * 生成前的自动压缩看到它在跑也要先跳过，避免同一份上下文同时压两遍。
+     */
+    var manualCompressionJob: Job? = null
+
     // 最近一轮正在写的助手消息，这一轮还没有输出时为空。重新生成较早的消息时它不在会话末尾，
     // 生成期间那个节点还可能被切到别的分支，只能按 id 找
     val replyMessageId = MutableStateFlow<Uuid?>(null)

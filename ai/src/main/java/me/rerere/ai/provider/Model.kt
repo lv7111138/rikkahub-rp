@@ -41,6 +41,9 @@ enum class ModelType {
     CHAT,
     IMAGE,
     EMBEDDING,
+
+    // 本项目：精排 / 重排模型（滚动摘要原文召回的二次排序），只影响设置页的可选范围
+    RERANK,
 }
 
 @Serializable

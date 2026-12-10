@@ -34,4 +34,13 @@ data class ConversationEntity(
     val folderId: String = "",
     @ColumnInfo("config", defaultValue = "")
     val config: String = "",
+    // 本项目：按对话的滚动压缩摘要（JSON，Migration_32_33 新增；空串 = 没有摘要）
+    @ColumnInfo("rolling_summary", defaultValue = "")
+    val rollingSummary: String = "",
+    // 本项目：拍列表（BeatPlan 的 JSON，Migration_34_35 新增；空串 = 没有计划）
+    @ColumnInfo("beat_plan", defaultValue = "")
+    val beatPlan: String = "",
+    // 本项目：参谋会话历史（List<AdvisorMessage> 的 JSON，Migration_35_36 新增）
+    @ColumnInfo("beat_advisor_history", defaultValue = "")
+    val beatAdvisorHistory: String = "",
 )

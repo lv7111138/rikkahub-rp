@@ -49,6 +49,7 @@ import me.rerere.hugeicons.stroke.Fullscreen
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.modifier.onClick
+import me.rerere.rikkahub.ui.theme.ProvideTextFieldFocusScrollFix
 
 /**
  * A multi-line text input component with a header and file import functionality.
@@ -201,52 +202,55 @@ private fun FullScreenTextEditor(
             usePlatformDefaultWidth = false
         ),
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.Bottom
-        ) {
-            Surface(
-                modifier = Modifier
-                    .widthIn(max = 800.dp)
-                    .fillMaxHeight(0.9f),
-                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+        // 本项目：Dialog 独立窗口收不到主题根部的触摸事件，需在此重新挂接防跳顶监听
+        ProvideTextFieldFocusScrollFix {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.Bottom
             ) {
-                Column(
+                Surface(
                     modifier = Modifier
-                        .padding(8.dp)
-                        .fillMaxSize(),
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .widthIn(max = 800.dp)
+                        .fillMaxHeight(0.9f),
+                    shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
                 ) {
-                    Row {
-                        TextButton(
-                            onClick = {
-                                state.setTextAndPlaceCursorAtEnd(editingText)
-                                onDismiss()
-                            }
-                        ) {
-                            Text(stringResource(R.string.text_area_save))
-                        }
-                    }
-                    TextField(
-                        value = editingText,
-                        onValueChange = { editingText = it },
+                    Column(
                         modifier = Modifier
-                            .imePadding()
+                            .padding(8.dp)
                             .fillMaxSize(),
-                        shape = RoundedCornerShape(16.dp),
-                        placeholder = if (placeholder.isNotEmpty()) {
-                            { Text(placeholder) }
-                        } else if (label.isNotEmpty()) {
-                            { Text(label) }
-                        } else null,
-                        colors = TextFieldDefaults.colors().copy(
-                            unfocusedIndicatorColor = Color.Transparent,
-                            focusedIndicatorColor = Color.Transparent,
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                        ),
-                    )
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row {
+                            TextButton(
+                                onClick = {
+                                    state.setTextAndPlaceCursorAtEnd(editingText)
+                                    onDismiss()
+                                }
+                            ) {
+                                Text(stringResource(R.string.text_area_save))
+                            }
+                        }
+                        TextField(
+                            value = editingText,
+                            onValueChange = { editingText = it },
+                            modifier = Modifier
+                                .imePadding()
+                                .fillMaxSize(),
+                            shape = RoundedCornerShape(16.dp),
+                            placeholder = if (placeholder.isNotEmpty()) {
+                                { Text(placeholder) }
+                            } else if (label.isNotEmpty()) {
+                                { Text(label) }
+                            } else null,
+                            colors = TextFieldDefaults.colors().copy(
+                                unfocusedIndicatorColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                            ),
+                        )
+                    }
                 }
             }
         }

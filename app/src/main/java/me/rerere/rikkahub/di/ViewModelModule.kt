@@ -5,6 +5,7 @@ import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantDetailVM
 import me.rerere.rikkahub.ui.pages.backup.BackupVM
 import me.rerere.rikkahub.ui.pages.chat.ChatDrawerVM
 import me.rerere.rikkahub.ui.pages.chat.ChatVM
+import me.rerere.rikkahub.ui.pages.chat.oracle.OracleVM
 import me.rerere.rikkahub.ui.pages.debug.DebugVM
 import me.rerere.rikkahub.ui.pages.extensions.PromptVM
 import me.rerere.rikkahub.ui.pages.extensions.QuickMessagesVM
@@ -36,8 +37,6 @@ val viewModelModule = module {
             context = get(),
             settingsStore = get(),
             chatService = get(),
-            updateChecker = get(),
-            analytics = get(),
             filesManager = get(),
             favoriteRepository = get(),
             backgroundShellManager = get(),
@@ -112,4 +111,15 @@ val viewModelModule = module {
     viewModelOf(::FavoriteVM)
     viewModelOf(::SearchVM)
     viewModelOf(::StatsVM)
+
+    // 本项目：剧情助手面板（小剧场 / 问剧情 / 参谋·拍列表 / 工坊 / 选段校正）
+    viewModel<OracleVM> { params ->
+        OracleVM(
+            conversationId = params.get(),
+            settingsStore = get(),
+            chatService = get(),
+            oracleService = get(),
+            dramaSceneRepository = get(),
+        )
+    }
 }

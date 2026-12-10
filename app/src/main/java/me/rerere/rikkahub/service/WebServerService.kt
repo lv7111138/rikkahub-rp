@@ -125,7 +125,8 @@ class WebServerService : Service() {
                         updateNotification(buildRunningNotification(url))
                     }
 
-                    wasRunning && !state.isRunning && !state.isLoading -> {
+                    // 本项目：启动失败（error != null）时同样结束前台服务，避免卡死常驻
+                    (wasRunning || state.error != null) && !state.isRunning && !state.isLoading -> {
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
                     }

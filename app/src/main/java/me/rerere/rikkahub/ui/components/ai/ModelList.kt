@@ -319,6 +319,10 @@ internal fun ModelField(
 @Composable
 fun ModelListSheet(
     state: ModelListState,
+    // 本项目：可选标题与清除回调（聊天页快捷切换辅助模型时标明用途并支持一键恢复跟随快速模型）
+    title: String? = null,
+    clearLabel: String? = null,
+    onClear: (() -> Unit)? = null,
     onSelect: (Model) -> Unit,
 ) {
     if (!state.visible) return
@@ -349,6 +353,36 @@ fun ModelListSheet(
                 .imePadding(),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            // 本项目：可选标题栏与一键清除/恢复默认按钮
+            if (title != null || (onClear != null && state.currentModel != null)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    if (title != null) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    } else {
+                        Spacer(Modifier.size(1.dp))
+                    }
+                    if (onClear != null && state.currentModel != null) {
+                        TextButton(
+                            onClick = {
+                                onClear()
+                                dismiss()
+                            },
+                        ) {
+                            Text(clearLabel ?: stringResource(R.string.setting_model_page_advance_model_follow_fast))
+                        }
+                    }
+                }
+            }
             ModelList(
                 currentModel = state.modelId,
                 providers = state.filteredProviders,
@@ -863,6 +897,7 @@ fun ModelTypeTag(model: Model) {
                     ModelType.CHAT -> R.string.setting_provider_page_chat_model
                     ModelType.EMBEDDING -> R.string.setting_provider_page_embedding_model
                     ModelType.IMAGE -> R.string.setting_provider_page_image_model
+                    ModelType.RERANK -> R.string.setting_provider_page_rerank_model
                 }
             )
         )

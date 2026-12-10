@@ -14,7 +14,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.google.firebase.analytics.FirebaseAnalytics
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -61,7 +60,6 @@ import me.rerere.rikkahub.ui.hooks.readBooleanPreference
 import me.rerere.rikkahub.ui.hooks.readStringPreference
 import me.rerere.rikkahub.ui.hooks.writeStringPreference
 import me.rerere.rikkahub.utils.UiState
-import me.rerere.rikkahub.utils.UpdateChecker
 import me.rerere.rikkahub.web.ApiException
 import java.util.Locale
 import kotlin.uuid.Uuid
@@ -74,8 +72,6 @@ class ChatVM(
     private val context: Application,
     private val settingsStore: SettingsStore,
     private val chatService: ChatService,
-    val updateChecker: UpdateChecker,
-    private val analytics: FirebaseAnalytics,
     private val filesManager: FilesManager,
     private val favoriteRepository: FavoriteRepository,
     private val backgroundShellManager: BackgroundShellManager,
@@ -209,9 +205,10 @@ class ChatVM(
         if (!draftRestored.isCompleted) return
         val draft = inputState.toDraft()
         // 没落库的新会话只有“启动时打开上次的会话”才回得去
+        // 本项目：create_new_conversation_on_start 默认值为 false（与 RouteActivity / SettingPreferencesGeneralPage 一致）
         val reachable = chatService.isConversationPersisted(_conversationId) ||
             (
-                !context.readBooleanPreference("create_new_conversation_on_start", true) &&
+                !context.readBooleanPreference("create_new_conversation_on_start", false) &&
                     context.readStringPreference("lastConversationId") == _conversationId.toString()
                 )
         appScope.launch {
@@ -320,6 +317,13 @@ class ChatVM(
         }
     }
 
+    // 本项目：聊天页快捷切换全局辅助模型（Settings.advanceModelId；传 null 恢复跟随快速模型）
+    fun setAdvanceModel(model: Model?) {
+        viewModelScope.launch {
+            settingsStore.update { it.copy(advanceModelId = model?.id) }
+        }
+    }
+
     // 切换搜索方式
     fun updateSearch(enableWebSearch: Boolean, builtInSearch: Boolean) {
         viewModelScope.launch {
@@ -327,22 +331,6 @@ class ChatVM(
         }
     }
 
-    // Update checker
-    val updateState = settingsStore.settingsFlow
-        .map { settings ->
-            !BuildConfig.IS_PLAY_STORE &&
-                !settings.init &&
-                settings.displaySetting.updateCheckDisabledUntilEpochMillis <= System.currentTimeMillis()
-        }
-        .distinctUntilChanged()
-        .flatMapLatest { enabled ->
-            if (enabled) updateChecker.updateState else flowOf(UiState.Loading)
-        }
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000),
-            UiState.Loading,
-        )
 
     /**
      * 处理消息发送
@@ -352,22 +340,20 @@ class ChatVM(
      */
     fun handleMessageSend(content: List<UIMessagePart>,answer: Boolean = true) {
         if (content.isEmptyInputMessage()) return
-        analytics.logEvent("ai_send_message", null)
 
         chatService.sendMessage(_conversationId, content, answer)
     }
 
     fun handleMessageEdit(parts: List<UIMessagePart>, messageId: Uuid) {
         if (parts.isEmptyInputMessage()) return
-        analytics.logEvent("ai_edit_message", null)
 
         viewModelScope.launch {
             chatService.editMessage(_conversationId, messageId, parts)
         }
     }
 
-    fun handleCompressContext(additionalPrompt: String, keepRecentMessages: Int) {
-        viewModelScope.launch {
+    fun handleCompressContext(additionalPrompt: String, keepRecentMessages: Int): Job {
+        return viewModelScope.launch {
             chatService.compressConversation(_conversationId, additionalPrompt, keepRecentMessages).onFailure {
                 chatService.addError(
                     it,
@@ -397,8 +383,12 @@ class ChatVM(
     }
 
     fun regenerateAtMessage(message: UIMessage) {
-        analytics.logEvent("ai_regenerate_at_message", null)
         chatService.regenerateAtMessage(_conversationId, message.id)
+    }
+
+    // 本项目：气泡下方手动触发二次生成（批评并重写指定助手回复为新分支，支持可选重写建议）
+    fun autoRewriteAtMessage(messageId: Uuid, userSuggestion: String? = null) {
+        chatService.autoRewriteAtMessage(_conversationId, messageId, userSuggestion)
     }
 
     fun handleToolApproval(
@@ -406,7 +396,6 @@ class ChatVM(
         approved: Boolean,
         reason: String = ""
     ) {
-        analytics.logEvent("ai_tool_approval", null)
         chatService.handleToolApproval(_conversationId, toolCallId, approved, reason)
     }
 
@@ -414,7 +403,6 @@ class ChatVM(
         toolCallId: String,
         answer: String,
     ) {
-        analytics.logEvent("ai_tool_answer", null)
         chatService.handleToolApproval(_conversationId, toolCallId, approved = true, answer = answer)
     }
 

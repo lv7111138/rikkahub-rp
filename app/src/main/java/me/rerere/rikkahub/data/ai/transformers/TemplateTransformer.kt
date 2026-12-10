@@ -34,12 +34,14 @@ class TemplateTransformer(
                     when (part) {
                         is UIMessagePart.Text -> {
                             val result = StringWriter()
+                            // 变量表在 TemplateVariables.kt 里构造：提示词编辑页的「可用变量 → 宏」
+                            // 直接从这张表派生，不会和实际渲染走散
                             template.evaluate(
-                                result, mapOf(
-                                    "message" to part.text,
-                                    "role" to message.role.name.lowercase(),
-                                    "time" to createdAt.toLocalTime(),
-                                    "date" to createdAt.toLocalDate(),
+                                result, templateVariables(
+                                    message = part.text,
+                                    role = message.role.name.lowercase(),
+                                    time = createdAt.toLocalTime(),
+                                    date = createdAt.toLocalDate(),
                                 )
                             )
                             part.copy(

@@ -39,6 +39,7 @@ import me.rerere.hugeicons.stroke.MessageQuestion
 import me.rerere.hugeicons.stroke.SmartPhone01
 import me.rerere.hugeicons.stroke.Tap01
 import me.rerere.hugeicons.stroke.VolumeHigh
+import me.rerere.ai.provider.ModelType
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -47,6 +48,8 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.phoneuse.isPhoneUseCheckedInSystem
 import me.rerere.rikkahub.phoneuse.isFloatingChatWindowOn
+import me.rerere.rikkahub.ui.components.ai.ModelListSheet
+import me.rerere.rikkahub.ui.components.ai.rememberModelListState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
@@ -109,7 +112,17 @@ private fun AssistantLocalToolContent(
     val toaster = LocalToaster.current
     val navController = LocalNavController.current
     val settingsStore: SettingsStore = koinInject()
+    val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
     val phoneUseManager: PhoneUseManager = koinInject()
+    val draftModelListState = rememberModelListState(
+        modelId = assistant.autoRewriteDraftModelId,
+        providers = settings.providers,
+        type = ModelType.CHAT,
+    )
+    ModelListSheet(
+        state = draftModelListState,
+        onSelect = { model -> onUpdate(assistant.copy(autoRewriteDraftModelId = model.id)) },
+    )
     val phoneUseServiceOn = phoneUseManager.controller.collectAsStateWithLifecycle().value != null
     // 系统设置里勾选着但服务没连上：被系统停掉了，要关掉重开。从系统设置回来时重新读
     var phoneUseCheckedInSystem by remember { mutableStateOf(isPhoneUseCheckedInSystem(context)) }
@@ -186,21 +199,9 @@ private fun AssistantLocalToolContent(
         switchItem(
             checked = checked,
             onCheckedChange = { toggleLocalTool(option, it) },
-            // 图标底色跟着开关状态变化
+            // 本项目：统一使用默认图标底色，避免列表中出现部分灰部分蓝的割裂感
             leadingContent = {
-                CardGroupIcon(
-                    icon = icon,
-                    containerColor = if (checked) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    },
-                    contentColor = if (checked) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
+                CardGroupIcon(icon = icon)
             },
             supportingContent = description,
             headlineContent = title,
@@ -305,5 +306,23 @@ private fun AssistantLocalToolContent(
                 )
             }
         }
+
+        // 本项目：功能类开关（行动选项 / 二次生成）独立成组，与原生工具及下方破限类做视觉隔断
+        CardGroup {
+            AssistantFeatureItems(
+                assistant = assistant,
+                draftModelListState = draftModelListState,
+                onUpdate = onUpdate,
+            )
+        }
+
+        // 本项目：破限/绕审类开关独立成组
+        CardGroup {
+            AssistantBypassItems(
+                assistant = assistant,
+                onUpdate = onUpdate,
+            )
+        }
+
     }
 }

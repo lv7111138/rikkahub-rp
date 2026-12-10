@@ -6,12 +6,12 @@ body:
   - type: markdown
     attributes:
       value: |
-        感谢你花时间提交 Bug 报告！请尽量填写完整信息以便我们复现和修复问题。
-        Thanks for taking the time to report a bug! Please fill in as much detail as possible.
+        感谢你向 **RikkaHub RP** 提交 Bug 报告！请尽量填写完整信息以便复现和排查问题。
+        Thanks for reporting a bug in **RikkaHub RP**! Please fill in as much detail as possible.
 
         > **注意 | Note**
-        > 请勿提交由 AI 生成的 Issue，此类 Issue 将被直接关闭。
-        > Do not submit AI-generated issues — they will be closed without review.
+        > 本仓库为社区衍生版（https://github.com/lv7111138/rikkahub-rp），与上游官方 RikkaHub 无关，请勿向官方仓库反馈本分支的问题。
+        > This is an unofficial community fork (https://github.com/lv7111138/rikkahub-rp) unrelated to upstream RikkaHub. Do not report issues from this fork to the upstream repository.
 
   - type: textarea
     id: description

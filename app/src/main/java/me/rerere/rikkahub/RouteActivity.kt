@@ -32,6 +32,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
@@ -89,6 +90,9 @@ import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantMcpPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantMemoryPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantPromptPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantRequestPage
+import me.rerere.rikkahub.ui.pages.assistant.detail.CharacterArtPage
+import me.rerere.rikkahub.ui.pages.assistant.detail.TavernCharacterCardPage
+import me.rerere.rikkahub.ui.pages.assistant.detail.TavernRegexPage
 import me.rerere.rikkahub.ui.pages.backup.BackupPage
 import me.rerere.rikkahub.ui.pages.chat.ChatPage
 import me.rerere.rikkahub.ui.pages.debug.DebugPage
@@ -118,6 +122,7 @@ import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesNotificationPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesGeneralPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesNetworkPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesUIPage
+import me.rerere.rikkahub.ui.pages.setting.RollingModelSettingsPage
 import me.rerere.rikkahub.ui.pages.setting.SettingThemePage
 import me.rerere.rikkahub.ui.pages.setting.SettingDonatePage
 import me.rerere.rikkahub.ui.pages.setting.SettingFilesPage
@@ -147,8 +152,8 @@ import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
 
 private const val TAG = "RouteActivity"
-private const val ACTION_TRANSLATE = "me.rerere.rikkahub.action.TRANSLATE"
-private const val ACTION_MEDIA_CREATION = "me.rerere.rikkahub.action.MEDIA_CREATION"
+private const val ACTION_TRANSLATE = "io.github.lv7111138.rikkahub.rp.action.TRANSLATE"
+private const val ACTION_MEDIA_CREATION = "io.github.lv7111138.rikkahub.rp.action.MEDIA_CREATION"
 private const val EXTRA_CONVERSATION_ID = "conversationId"
 
 /** 打开指定会话的聊天页 */
@@ -194,26 +199,27 @@ class RouteActivity : ComponentActivity() {
             handleIntent(intent)
         }
         setContent {
-            RikkahubTheme {
-                setSingletonImageLoaderFactory { context ->
-                    ImageLoader.Builder(context)
-                        .crossfade(true)
-                        .components {
-                            add(
-                                OkHttpNetworkFetcherFactory(
-                                    callFactory = { okHttpClient },
-                                    cacheStrategy = { CacheControlCacheStrategy() },
-                                )
+            // 本项目：将 ImageLoader 工厂注册挪到主题外层，避免主题重组时重复执行
+            setSingletonImageLoaderFactory { context ->
+                ImageLoader.Builder(context)
+                    .crossfade(true)
+                    .components {
+                        add(
+                            OkHttpNetworkFetcherFactory(
+                                callFactory = { okHttpClient },
+                                cacheStrategy = { CacheControlCacheStrategy() },
                             )
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                                add(AnimatedImageDecoder.Factory())
-                            } else {
-                                add(GifDecoder.Factory())
-                            }
-                            add(SvgDecoder.Factory(scaleToDensity = true))
+                        )
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            add(AnimatedImageDecoder.Factory())
+                        } else {
+                            add(GifDecoder.Factory())
                         }
-                        .build()
-                }
+                        add(SvgDecoder.Factory(scaleToDensity = true))
+                    }
+                    .build()
+            }
+            RikkahubTheme {
                 AppRoutes()
             }
         }
@@ -287,23 +293,28 @@ class RouteActivity : ComponentActivity() {
                     is AppEvent.OpenUsageAccessSettings -> this@RouteActivity.openUsageAccessSettings()
                     is AppEvent.ChatGenerationUpdate -> Unit // 由 ChatNotificationManager 消费
                     is AppEvent.ChatGenerationEnded -> Unit // 由 ChatNotificationManager 消费
+                    is AppEvent.OracleGenerationEnded -> Unit // 同上
                 }
             }
         }
         val migrationState by DatabaseMigrationTracker.state.collectAsStateWithLifecycle()
 
-        val startScreen = Screen.Chat(
-            id = if (readBooleanPreference("create_new_conversation_on_start", true)) {
-                Uuid.random().toString()
-            } else {
-                readStringPreference(
-                    "lastConversationId",
+        // 本项目：缓存初始路由与 Navigator 实例，避免切回前台或设置变更重组时重复读 SharedPreferences 并失效全树 LocalNavController
+        val startScreen = remember {
+            Screen.Chat(
+                id = if (readBooleanPreference("create_new_conversation_on_start", false)) {
                     Uuid.random().toString()
-                ) ?: Uuid.random().toString()
-            }
-        )
+                } else {
+                    readStringPreference(
+                        "lastConversationId",
+                        Uuid.random().toString()
+                    ) ?: Uuid.random().toString()
+                }
+            )
+        }
 
         val backStack = rememberNavBackStack(startScreen)
+        val navigator = remember(backStack) { Navigator(backStack) }
         SideEffect {
             navStack = backStack
             while (pendingIntents.isNotEmpty()) {
@@ -313,7 +324,7 @@ class RouteActivity : ComponentActivity() {
 
         SharedTransitionLayout {
             CompositionLocalProvider(
-                LocalNavController provides Navigator(backStack),
+                LocalNavController provides navigator,
                 LocalSharedTransitionScope provides this,
                 LocalSettings provides settings,
                 LocalToaster provides toastState,
@@ -389,6 +400,20 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.AssistantBasic> { key ->
                                 AssistantBasicPage(key.id)
+                            }
+
+                            // 本项目：角色立绘背景独立设置页
+                            entry<Screen.AssistantCharacterArt> { key ->
+                                CharacterArtPage(key.id)
+                            }
+
+                            // 本项目：酒馆正则 / 酒馆角色卡（两条路由先占位，后续批次直接填页面文件）
+                            entry<Screen.TavernRegex> { key ->
+                                TavernRegexPage(key.id)
+                            }
+
+                            entry<Screen.TavernCharacterCard> { key ->
+                                TavernCharacterCardPage(key.id)
                             }
 
                             entry<Screen.AssistantPrompt> { key ->
@@ -478,6 +503,12 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.SettingPreferencesNetwork> {
                                 SettingPreferencesNetworkPage()
+                            }
+
+
+                            // 本项目：向量 / 精排模型（抽屉菜单与设置首页都能直达）
+                            entry<Screen.RollingModelSettings> {
+                                RollingModelSettingsPage()
                             }
 
                             entry<Screen.SettingProvider> {
@@ -682,6 +713,22 @@ sealed interface Screen : NavKey {
     @Serializable
     data class AssistantBasic(val id: String) : Screen
 
+    /** 本项目：角色立绘背景独立设置页 */
+    @Serializable
+    data class AssistantCharacterArt(val id: String) : Screen
+
+    /**
+     * 本项目：酒馆正则脚本页（先占位，后续批次填 `TavernRegexPage.kt`）。
+     *
+     * 提前注册是为了让后面两批不用再改本文件——`RouteActivity.kt` 是多线共用的热点文件。
+     */
+    @Serializable
+    data class TavernRegex(val id: String) : Screen
+
+    /** 本项目：酒馆角色卡字段页（先占位，后续批次填 `TavernCharacterCardPage.kt`）。 */
+    @Serializable
+    data class TavernCharacterCard(val id: String) : Screen
+
     @Serializable
     data class AssistantPrompt(val id: String) : Screen
 
@@ -745,6 +792,10 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object SettingPreferencesNetwork : Screen
+
+    // 本项目：向量 / 精排模型（只放「向量召回 / 滚动压缩用的模型」两行，便于一步直达）
+    @Serializable
+    data object RollingModelSettings : Screen
 
     @Serializable
     data object SettingProvider : Screen

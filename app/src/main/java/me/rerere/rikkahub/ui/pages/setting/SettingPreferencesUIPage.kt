@@ -61,6 +61,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.pages.chat.ChatTopFadeCard
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.rememberChatFontFamily
 import me.rerere.rikkahub.utils.plus
@@ -228,6 +229,22 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                         headlineContent = { Text(stringResource(R.string.setting_display_page_enable_quote_highlight_title)) },
                     )
                 }
+            }
+
+            // custom: 文本着色开关与三种颜色（自定义功能，卡片实现见 CustomTextColorCard.kt）
+            item {
+                CustomTextColorCard(
+                    displaySetting = displaySetting,
+                    updateDisplaySetting = { updateDisplaySetting(it) },
+                )
+            }
+
+            // custom: 聊天页顶部渐隐开关（自定义功能，卡片实现见 ui/pages/chat/ChatTopFade.kt）
+            item {
+                ChatTopFadeCard(
+                    displaySetting = displaySetting,
+                    updateDisplaySetting = { updateDisplaySetting(it) },
+                )
             }
 
             item {

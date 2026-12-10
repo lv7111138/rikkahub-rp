@@ -18,6 +18,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,7 +45,8 @@ fun TTSController() {
     val ttsState = LocalTTSState.current
     val toaster = LocalToaster.current
 
-    val isSpeaking by ttsState.isSpeaking.collectAsState()
+    // 本项目：改用生命周期感知订阅，切后台自动停止收集
+    val isSpeaking by ttsState.isSpeaking.collectAsStateWithLifecycle()
     var isVisible by remember { mutableStateOf(false) }
 
     LaunchedEffect(ttsState, toaster) {
@@ -62,9 +64,12 @@ fun TTSController() {
         }
     }
 
+    // 本项目：未朗读时不安装 FloatingX 悬浮窗，避免空闲时常驻额外 ComposeView 与 Activity 生命周期钩子
+    if (!isVisible) return
+
     FloatingWindow(
         tag = "tts_controller",
-        visibility = isVisible
+        visibility = true
     ) {
         val playbackState by ttsState.playbackState.collectAsState()
         var expand by remember { mutableStateOf(false) }

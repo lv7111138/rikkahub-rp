@@ -23,4 +23,17 @@ sealed class AppEvent {
         val senderName: String,
         val contentPreview: String?,
     ) : AppEvent()
+
+    /**
+     * 剧情助手系（小剧场 / 问剧情 / 参谋 / 工坊 / 拍列表起草）一次生成完成。
+     *
+     * 与聊天生成分开：那边有 Live Update 与"停止生成"语义，这边只是一次性请求，
+     * 只需要在**后台**时给一条完成通知。
+     */
+    data class OracleGenerationEnded(
+        val conversationId: Uuid,
+        val title: String,
+        val contentPreview: String,
+    ) : AppEvent()
+
 }

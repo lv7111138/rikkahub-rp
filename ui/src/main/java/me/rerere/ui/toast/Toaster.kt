@@ -29,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -171,7 +172,19 @@ private fun ToastContent(
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 5,
                 overflow = TextOverflow.Ellipsis,
+                modifier = if (item.action != null) Modifier.weight(1f) else Modifier,
             )
+            // 带动作的 toast（如导入后的「去查看」）：点按钮跳转，点其他区域仍然是关闭
+            item.action?.let { action ->
+                TextButton(
+                    onClick = {
+                        onDismiss()
+                        action.onClick()
+                    },
+                ) {
+                    Text(text = action.label, style = MaterialTheme.typography.labelLarge)
+                }
+            }
         }
     }
 }

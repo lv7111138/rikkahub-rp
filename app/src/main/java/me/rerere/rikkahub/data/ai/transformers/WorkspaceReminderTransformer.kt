@@ -45,7 +45,7 @@ class WorkspaceReminderTransformer(
                 RemoteEnvironment(shell = workspaceRepository.shell(workspaceId), distro = readDistroName(workspaceId))
             }.getOrElse { e ->
                 Log.w("WorkspaceReminder", "Workspace unreachable: $workspaceId", e)
-                return messages.withPrompt(buildUnreachablePrompt(workspace, layout, e))
+                return messages.withPrompt(buildUnreachablePrompt(workspace, layout, e), ctx.baseSystemMessageId)
             }
             buildSshWorkspacePrompt(workspace, layout, environment.shell, environment.distro, ctx.workspaceCwd)
         } else {
@@ -56,12 +56,18 @@ class WorkspaceReminderTransformer(
                 cwd = ctx.workspaceCwd,
             ) + buildAgentsPrompt(workspaceId, ctx.workspaceCwd)
         }
-        return messages.withPrompt(prompt)
+        return messages.withPrompt(prompt, ctx.baseSystemMessageId)
     }
 
-    // 追加到第一条 system 消息; 若不存在则插入一条
-    private fun List<UIMessage>.withPrompt(prompt: String): List<UIMessage> {
-        val systemIndex = indexOfFirst { it.role == MessageRole.SYSTEM }
+    // 追加到基础 system 消息（有 baseSystemMessageId 时优先定位它，避免误追加到前置世界书条目）; 若不存在则插入一条
+    private fun List<UIMessage>.withPrompt(
+        prompt: String,
+        baseSystemMessageId: kotlin.uuid.Uuid? = null,
+    ): List<UIMessage> {
+        val systemIndex = baseSystemMessageId
+            ?.let { id -> indexOfFirst { it.id == id } }
+            ?.takeIf { it >= 0 }
+            ?: indexOfFirst { it.role == MessageRole.SYSTEM }
         return if (systemIndex >= 0) {
             toMutableList().apply {
                 this[systemIndex] = this[systemIndex]

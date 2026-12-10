@@ -1,14 +1,17 @@
 package me.rerere.rikkahub.di
 
-import com.google.firebase.Firebase
-import com.google.firebase.analytics.analytics
-import com.google.firebase.crashlytics.crashlytics
 import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
+import me.rerere.rikkahub.data.ai.OracleService
+import me.rerere.rikkahub.data.ai.context.ManualContextCompressor
+import me.rerere.rikkahub.data.ai.context.RollingContextManager
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.event.AppEventBus
+import me.rerere.rikkahub.data.memory.HistoryFragmentService
+import me.rerere.rikkahub.data.memory.createJiebaTermTokenizer
+import me.rerere.rikkahub.data.memory.createJiebaTokenizer
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.ChatFloatingTracker
@@ -58,14 +61,6 @@ val appModule = module {
 
     single {
         TTSManager(get())
-    }
-
-    single {
-        Firebase.crashlytics
-    }
-
-    single {
-        Firebase.analytics
     }
 
     single {
@@ -136,6 +131,62 @@ val appModule = module {
             memoryRepository = get(),
             templateTransformer = get(),
             workspaceRepository = get(),
+            rollingContext = get(),
+            beatPlanRepository = get(),
+        )
+    }
+
+    // 本项目：按对话的滚动压缩（摘要生成 / 注入 / 续压）
+    single {
+        RollingContextManager(
+            context = get(),
+            repository = get(),
+            providerManager = get(),
+            usageRecorder = get(),
+            historyRecall = get(),
+            // 压缩跑几十秒，落库前要按「此刻的最新消息」再对账一次；ChatService 此刻还没建好，延迟取
+            latestMessages = { conversationId ->
+                get<ChatService>().getConversation(conversationId)?.currentMessages.orEmpty()
+            },
+        )
+    }
+
+    // 本项目：滚动压缩原文召回（碎片级索引 + 三通道 W-RRF 融合 + 可选 rerank 精排）。
+    // 源仓库：`HistoryFragmentService`（data/memory），DAO 在 DataSourceModule、仓库在 RepositoryModule
+    single {
+        HistoryFragmentService(
+            repository = get(),
+            gateway = get(),
+            jiebaTokenizer = createJiebaTokenizer(get()),
+            jiebaTermTokenizer = createJiebaTermTokenizer(get()),
+        )
+    }
+
+    // 本项目：手动压缩上下文（用户主动触发一次滚动压缩；与自动压缩共用 RollingContextManager.compact）
+    single {
+        ManualContextCompressor(
+            context = get(),
+            chatService = get(),
+            settingsStore = get(),
+            requestFactory = get(),
+            rollingContext = get(),
+            scope = get(),
+        )
+    }
+
+    // 本项目：剧情助手系（设定摘要 / 小剧场 / 问剧情 / 参谋 / 工坊 / 选段校正）
+    single {
+        OracleService(
+            context = get(),
+            settingsStore = get(),
+            providerManager = get(),
+            usageRecorder = get(),
+            conversationRepository = get(),
+            rollingContextRepository = get(),
+            beatPlanRepository = get(),
+            // 会话可能还只在内存里（新对话未落库），剧情助手三个功能都靠这一步兜底
+            inMemoryConversation = { id -> get<ChatService>().getConversation(id) },
+            appEventBus = get(),
         )
     }
 
@@ -154,6 +205,8 @@ val appModule = module {
             filesManager = get(),
             folderRepository = get(),
             backgroundShellManager = get(),
+            // 本项目：落拍感应要把汇报写回拍列表（OracleService → beatPlanRepository，不反向依赖 ChatService）
+            oracleService = get(),
             draftStore = get(),
         )
     }

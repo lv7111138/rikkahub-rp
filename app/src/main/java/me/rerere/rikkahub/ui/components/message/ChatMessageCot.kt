@@ -59,6 +59,11 @@ fun List<UIMessagePart>.groupMessageParts(): List<MessagePartBlock> {
     }
 
     this.fastForEachIndexed { index, part ->
+        // 只剩标点/控制标签的文本块（老存档里 `</thinking>`、`。` 那种）直接丢掉，
+        // 免得在气泡列表里留一张空卡片
+        if (part is UIMessagePart.Text && me.rerere.rikkahub.data.ai.transformers.DegenerateTextBlockTransformer.isDegenerate(part.text)) {
+            return@fastForEachIndexed
+        }
         when (part) {
             is UIMessagePart.Reasoning -> {
                 currentThinkingSteps.add(ThinkingStep.ReasoningStep(part))

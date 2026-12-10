@@ -80,16 +80,31 @@ fun MaterialMarkdown(
     val resolved = merged.copy(color = merged.color.takeOrElse { LocalContentColor.current })
     // 插槽里的组件（代码块、表格工具栏等）用 Material 的 Text，让它们也拿到正文样式
     ProvideTextStyle(resolved) {
-        BetterMarkdown(
-            content = content,
-            modifier = modifier,
-            style = resolved,
-            theme = theme,
-            components = components,
-            softBreakAsLineBreak = softBreakAsLineBreak,
-            streaming = streaming,
-            onLinkClick = onLinkClick,
-        )
+        if (streaming) {
+            BetterMarkdown(
+                content = content,
+                modifier = modifier,
+                style = resolved,
+                theme = theme,
+                components = components,
+                softBreakAsLineBreak = softBreakAsLineBreak,
+                streaming = true,
+                onLinkClick = onLinkClick,
+            )
+        } else {
+            // 本项目：静态消息直接走缓存的 MarkdownDocument，避免滚动进入视口时在主线程重复解析并启动流式协程
+            val document = remember(content, softBreakAsLineBreak) {
+                getOrParseMarkdownDocument(content, softBreakAsLineBreak)
+            }
+            BetterMarkdown(
+                document = document,
+                modifier = modifier,
+                style = resolved,
+                theme = theme,
+                components = components,
+                onLinkClick = onLinkClick,
+            )
+        }
     }
 }
 

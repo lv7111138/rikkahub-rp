@@ -153,6 +153,8 @@ internal fun AssistantBasicContent(
             )
         }
 
+        TavernCharacterCardEntry(assistant = assistant)
+
         CardGroup {
             formItem(
                 headlineContent = { Text(stringResource(R.string.assistant_page_name)) },
@@ -507,5 +509,8 @@ internal fun AssistantBasicContent(
                 }
             }
         }
+
+        // 本项目：角色立绘背景独立设置页入口
+        CharacterArtEntry(assistant = assistant)
     }
 }

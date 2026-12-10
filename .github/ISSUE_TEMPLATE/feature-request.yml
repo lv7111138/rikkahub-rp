@@ -7,11 +7,8 @@ body:
     attributes:
       value: |
         > **注意 | Note**
-        > 如果您想请求新功能，请先在聊天群与我讨论，否则您的功能请求可能会被直接关闭。
-        > If you want to request a new feature, please discuss it with me in the chat group first, otherwise your feature request may be closed directly.
-        >
-        > 功能请求是否被接受取决于其必要性以及对代码库的影响，并非所有请求都会被接受。
-        > Whether a feature request is accepted depends on its necessity and impact on the codebase — not all requests will be accepted.
+        > 本仓库为 **RikkaHub RP** 社区衍生版（https://github.com/lv7111138/rikkahub-rp），功能请求是否被接受取决于必要性及对代码库的影响。
+        > This is the **RikkaHub RP** community fork (https://github.com/lv7111138/rikkahub-rp). Whether a feature request is accepted depends on its necessity and impact on the codebase.
 
   - type: textarea
     id: description

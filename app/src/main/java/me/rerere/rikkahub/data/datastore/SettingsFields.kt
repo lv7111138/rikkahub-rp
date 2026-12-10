@@ -115,6 +115,55 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         plain(SUGGESTION_PROMPT, Settings::suggestionPrompt) { copy(suggestionPrompt = it) },
         uuid(OCR_MODEL, Settings::ocrModelId) { copy(ocrModelId = it) },
         plain(OCR_PROMPT, Settings::ocrPrompt) { copy(ocrPrompt = it) },
+        // 本项目：滚动压缩摘要的模型与提示词（模型留空 = 回落到该对话的聊天模型）
+        SettingsField(
+            COMPRESS_MODEL,
+            Settings::compressModelId,
+            { copy(compressModelId = it) },
+            // 没设置时不存这个 key
+            encode = { it?.toString() },
+            decode = { runCatching { Uuid.parse(it) }.getOrNull() },
+        ),
+        plain(COMPRESS_PROMPT, Settings::compressPrompt) { copy(compressPrompt = it) },
+
+        // 本项目：推进模型（剧情助手系用；宽容解析，盘上坏值按未设置）
+        SettingsField(
+            ADVANCE_MODEL,
+            Settings::advanceModelId,
+            { copy(advanceModelId = it) },
+            encode = { it?.toString() },
+            decode = { runCatching { Uuid.parse(it) }.getOrNull() },
+        ),
+        // 本项目：小剧场朋友圈与论坛共用的模型（留空 = 跟随辅助模型）
+        SettingsField(
+            DRAMA_SOCIAL_MODEL,
+            Settings::dramaSocialModelId,
+            { copy(dramaSocialModelId = it) },
+            encode = { it?.toString() },
+            decode = { runCatching { Uuid.parse(it) }.getOrNull() },
+        ),
+        // 本项目：设定摘要全局兜底（助手没填摘要时用这段；老数据把摘要留在全局字段里）
+        plain(ADVANCE_CONTEXT_SNIPPET, Settings::advanceContextSnippet) { copy(advanceContextSnippet = it) },
+
+        // 本项目：向量检索 / 精排模型（宽容解析：盘上可能是查表得到的非 Uuid 字符串，解析失败按未设置）
+        SettingsField(
+            VECTOR_STORAGE_MODEL_ID,
+            Settings::vectorStorageModelId,
+            { copy(vectorStorageModelId = it) },
+            encode = { it?.toString() },
+            decode = { runCatching { Uuid.parse(it) }.getOrNull() },
+        ),
+        SettingsField(
+            RERANK_MODEL_ID,
+            Settings::rerankModelId,
+            { copy(rerankModelId = it) },
+            encode = { it?.toString() },
+            decode = { runCatching { Uuid.parse(it) }.getOrNull() },
+        ),
+        // 本项目：向量检索总开关 / 相似度阈值 / 查询扫描深度（源 SettingsFields.kt:227-234）
+        plain(VECTOR_STORAGE_ENABLED, Settings::vectorStorageEnabled) { copy(vectorStorageEnabled = it) },
+        plain(VECTOR_STORAGE_THRESHOLD, Settings::vectorStorageThreshold) { copy(vectorStorageThreshold = it) },
+        plain(VECTOR_STORAGE_SCAN_DEPTH, Settings::vectorStorageScanDepth) { copy(vectorStorageScanDepth = it) },
 
         // 自动压缩
         plain(ENABLE_AUTO_COMPRESS, Settings::enableAutoCompress) { copy(enableAutoCompress = it) },
@@ -172,7 +221,36 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         // 提示词注入
         json(MODE_INJECTIONS, Settings::modeInjections) { copy(modeInjections = it) },
         json(LOREBOOKS, Settings::lorebooks) { copy(lorebooks = it) },
+
+        // 本项目：全局世界书参数（唯一消费方是 PromptInjectionTransformer）
+        plain(WORLD_INFO_BUDGET, Settings::worldInfoBudget) { copy(worldInfoBudget = it) },
+        plain(WORLD_INFO_BUDGET_CAP, Settings::worldInfoBudgetCap) { copy(worldInfoBudgetCap = it) },
+        plain(WORLD_INFO_MIN_ACTIVATIONS, Settings::worldInfoMinActivations) {
+            copy(worldInfoMinActivations = it)
+        },
+        plain(WORLD_INFO_MIN_ACTIVATIONS_DEPTH_MAX, Settings::worldInfoMinActivationsDepthMax) {
+            copy(worldInfoMinActivationsDepthMax = it)
+        },
+        plain(WORLD_INFO_RECURSIVE, Settings::worldInfoRecursive) { copy(worldInfoRecursive = it) },
+        plain(WORLD_INFO_MAX_RECURSION_STEPS, Settings::worldInfoMaxRecursionSteps) {
+            copy(worldInfoMaxRecursionSteps = it)
+        },
+        plain(WORLD_INFO_DEPTH, Settings::worldInfoDepth) { copy(worldInfoDepth = it) },
+        plain(WORLD_INFO_CHARACTER_STRATEGY, Settings::worldInfoCharacterStrategy) {
+            copy(worldInfoCharacterStrategy = it)
+        },
+        plain(WORLD_INFO_OVERFLOW_ALERT, Settings::worldInfoOverflowAlert) {
+            copy(worldInfoOverflowAlert = it)
+        },
+        plain(WORLD_INFO_USE_GROUP_SCORING, Settings::worldInfoUseGroupScoring) {
+            copy(worldInfoUseGroupScoring = it)
+        },
+
         json(QUICK_MESSAGES, Settings::quickMessages) { copy(quickMessages = it) },
+
+        // 宏引擎变量（Map 走 JSON：全局一份，会话按 conversationId 分组）
+        json(MACRO_GLOBAL_VARIABLES, Settings::macroGlobalVariables) { copy(macroGlobalVariables = it) },
+        json(MACRO_CHAT_VARIABLES, Settings::macroChatVariables) { copy(macroChatVariables = it) },
 
         // 备份提醒
         json(BACKUP_REMINDER_CONFIG, Settings::backupReminderConfig) { copy(backupReminderConfig = it) },

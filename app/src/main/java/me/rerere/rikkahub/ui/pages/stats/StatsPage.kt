@@ -725,6 +725,8 @@ private fun sourceLabel(source: SourceUsage): String {
             UsageSource.TRANSLATION -> R.string.stats_page_source_translation
             UsageSource.MEMORY -> R.string.stats_page_source_memory
             UsageSource.OCR -> R.string.stats_page_source_ocr
+            // 本项目：剧情助手系（小剧场 / 问剧情 / 参谋 / 工坊 / 选段校正 / 设定摘要）
+            UsageSource.ORACLE -> R.string.stats_page_source_oracle
         }
     )
 }

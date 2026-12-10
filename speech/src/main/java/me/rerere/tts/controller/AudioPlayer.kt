@@ -32,7 +32,10 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 class AudioPlayer(context: Context) {
-    private val player = ExoPlayer.Builder(context).build()
+    // 本项目：按需懒创建 ExoPlayer，未使用 TTS 朗读时不常驻后台播放线程与音频资源
+    private val appContext = context.applicationContext
+    private var _player: ExoPlayer? = null
+    private var playbackSpeed: Float = 1.0f
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val _playbackState = MutableStateFlow(PlaybackState())
@@ -40,19 +43,32 @@ class AudioPlayer(context: Context) {
 
     private var positionJob: Job? = null
 
-    fun pause() = player.pause()
-    fun resume() = player.play()
-    fun stop() = player.stop()
-    fun clear() = player.clearMediaItems()
-    fun release() = player.release()
-    fun seekBy(ms: Long) = player.seekTo(player.currentPosition + ms)
+    private fun getOrCreatePlayer(): ExoPlayer {
+        return _player ?: ExoPlayer.Builder(appContext).build().also { created ->
+            created.playbackParameters = PlaybackParameters(playbackSpeed)
+            _player = created
+        }
+    }
+
+    fun pause() { _player?.pause() }
+    fun resume() { _player?.play() }
+    fun stop() { _player?.stop() }
+    fun clear() { _player?.clearMediaItems() }
+    fun release() {
+        stopPositionUpdates()
+        _player?.release()
+        _player = null
+    }
+    fun seekBy(ms: Long) { _player?.let { it.seekTo(it.currentPosition + ms) } }
     fun setSpeed(speed: Float) {
-        player.playbackParameters = PlaybackParameters(speed)
+        playbackSpeed = speed
+        _player?.playbackParameters = PlaybackParameters(speed)
         _playbackState.update { it.copy(speed = speed) }
     }
 
     @OptIn(UnstableApi::class)
     suspend fun play(response: TTSResponse) = suspendCancellableCoroutine<Unit> { cont ->
+        val player = getOrCreatePlayer()
         val bytes = if (response.format == AudioFormat.PCM) {
             pcmToWav(response.audioData, response.sampleRate ?: 24000)
         } else response.audioData
@@ -136,10 +152,11 @@ class AudioPlayer(context: Context) {
         if (positionJob?.isActive == true) return
         positionJob = scope.launch(Dispatchers.Main.immediate) {
             while (true) {
+                val currentPlayer = _player ?: break
                 _playbackState.update {
                     it.copy(
-                        positionMs = player.currentPosition,
-                        durationMs = if (player.duration > 0) player.duration else it.durationMs
+                        positionMs = currentPlayer.currentPosition,
+                        durationMs = if (currentPlayer.duration > 0) currentPlayer.duration else it.durationMs
                     )
                 }
                 delay(100)

@@ -28,6 +28,9 @@ enum class UsageSource {
     TRANSLATION,
     MEMORY,
     OCR,
+
+    // 本项目：剧情助手系（小剧场 / 问剧情 / 参谋 / 工坊 / 选段校正 / 设定摘要）
+    ORACLE,
 }
 
 /** 记录用量时附带的归属信息 */
@@ -52,6 +55,14 @@ class UsageRecorder(
 
     private fun record(tag: UsageTag, providerSetting: ProviderSetting, params: TextGenerationParams, usage: TokenUsage) {
         if (usage.promptTokens <= 0 && usage.completionTokens <= 0) return
+        // 提示词查看器：把本轮实报 usage 回填到发送快照（只回填聊天请求；压缩/标题等请求不覆盖聊天页的诊断）
+        if (tag.source == UsageSource.CHAT) {
+            PromptDebugCache.recordUsage(
+                conversationId = tag.conversationId,
+                promptTokens = usage.promptTokens,
+                cachedTokens = usage.cachedTokens,
+            )
+        }
         val record = UsageRecordEntity(
             createdAt = System.currentTimeMillis(),
             source = tag.source.name,

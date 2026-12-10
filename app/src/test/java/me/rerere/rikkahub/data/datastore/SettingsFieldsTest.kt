@@ -61,6 +61,15 @@ class SettingsFieldsTest {
         assertEquals("LOW", stored["fast_model_reasoning_level"])
         assertEquals("""[{"id":"00000000-0000-0000-0000-000000000007","name":"tag"}]""", stored["assistant_tags"])
         assertEquals("""{"resultSize":3}""", stored["search_common"])
+        assertEquals(42, stored["world_info_budget"])
+        assertEquals(4096, stored["world_info_budget_cap"])
+        assertEquals(true, stored["world_info_recursive"])
+        assertEquals(6, stored["world_info_depth"])
+        assertEquals(0, stored["world_info_character_strategy"])
+        // 向量检索三键（key 名照抄源仓库 PreferencesStore.kt:200-203）
+        assertEquals(true, stored["vector_storage_enabled"])
+        assertEquals(0.4f, stored["vector_storage_threshold"])
+        assertEquals(5, stored["vector_storage_scan_depth"])
     }
 
     @Test
@@ -124,6 +133,11 @@ private val SAMPLE = Settings(
     fastModelId = id(2),
     fastModelReasoningLevel = ReasoningLevel.LOW,
     memoryModelId = id(6),
+    advanceModelId = id(42),
+    // 本项目：小剧场朋友圈与论坛共用的模型
+    dramaSocialModelId = id(44),
+    // 设定摘要全局兜底（助手没填时的回退）：和默认值 "" 不同才能测出读写对不对
+    advanceContextSnippet = "snippet",
     memoryModelReasoningLevel = ReasoningLevel.HIGH,
     imageGenerationModelId = id(3),
     enableAutoTitle = false,
@@ -136,7 +150,15 @@ private val SAMPLE = Settings(
     suggestionPrompt = "suggestion",
     ocrModelId = id(5),
     ocrPrompt = "ocr",
-    enableAutoCompress = false,
+    compressModelId = id(43),
+    compressPrompt = "compress prompt",
+    vectorStorageModelId = id(40),
+    rerankModelId = id(41),
+    // 向量检索总开关 / 相似度阈值 / 查询扫描深度（源 Settings.kt:133-137 的默认值 0.25 / 2）
+    vectorStorageEnabled = true,
+    vectorStorageThreshold = 0.4f,
+    vectorStorageScanDepth = 5,
+    enableAutoCompress = true,
     autoCompressThreshold = 0.9f,
     assistantId = id(20),
     providers = listOf(ProviderSetting.OpenAI(id = id(31), name = "Provider")),
@@ -160,7 +182,20 @@ private val SAMPLE = Settings(
     selectedASRProviderId = id(11),
     modeInjections = listOf(PromptInjection.ModeInjection(id = id(14), name = "mode")),
     lorebooks = listOf(Lorebook(id = id(12), name = "lorebook")),
+    // 全局世界书参数：每个都取和默认值不同的值（默认 100 / 0 / 0 / 0 / false / 0 / 2 / 1 / false / false）
+    worldInfoBudget = 42,
+    worldInfoBudgetCap = 4096,
+    worldInfoMinActivations = 3,
+    worldInfoMinActivationsDepthMax = 9,
+    worldInfoRecursive = true,
+    worldInfoMaxRecursionSteps = 4,
+    worldInfoDepth = 6,
+    worldInfoCharacterStrategy = 0,
+    worldInfoOverflowAlert = true,
+    worldInfoUseGroupScoring = true,
     quickMessages = listOf(QuickMessage(id = id(13), title = "hi")),
+    macroGlobalVariables = mapOf("gk" to "gv"),
+    macroChatVariables = mapOf("c1" to mapOf("ck" to "cv")),
     webServerEnabled = true,
     webServerPort = 9090,
     webServerJwtEnabled = true,
@@ -182,6 +217,9 @@ private val STORED_KEYS = setOf(
     "fast_model",
     "fast_model_reasoning_level",
     "memory_model",
+    "advance_model",
+    "drama_social_model",
+    "advance_context_snippet",
     "memory_model_reasoning_level",
     "translate_model",
     "enable_suggestion",
@@ -194,6 +232,14 @@ private val STORED_KEYS = setOf(
     "suggestion_prompt",
     "ocr_model",
     "ocr_prompt",
+    "compress_model",
+    "compress_prompt",
+    "vector_storage_model",
+    "rerank_model",
+    "vector_storage_enabled",
+    "vector_storage_threshold",
+    "vector_storage_scan_depth",
+    "advance_model",
     "enable_auto_compress",
     "auto_compress_threshold",
     "providers",
@@ -220,7 +266,19 @@ private val STORED_KEYS = setOf(
     "web_server_localhost_only",
     "mode_injections",
     "lorebooks",
+    "world_info_budget",
+    "world_info_budget_cap",
+    "world_info_min_activations",
+    "world_info_min_activations_depth_max",
+    "world_info_recursive",
+    "world_info_max_recursion_steps",
+    "world_info_depth",
+    "world_info_character_strategy",
+    "world_info_overflow_alert",
+    "world_info_use_group_scoring",
     "quick_messages",
+    "macro_global_variables",
+    "macro_chat_variables",
     "backup_reminder_config",
     "sponsor_alert_dismissed_at",
 )

@@ -104,12 +104,15 @@ fun RikkahubTheme(
         LocalExtendColors provides extendColors,
         LocalOverscrollFactory provides null,
     ) {
-        MaterialExpressiveTheme(
-            colorScheme = colorSchemeConverted,
-            typography = Typography,
-            content = content,
-            motionScheme = MotionScheme.expressive()
-        )
+        // 本项目：抑制多行输入框首次点击/长按因初始选区在顶部而自动滚回顶部
+        ProvideTextFieldFocusScrollFix {
+            MaterialExpressiveTheme(
+                colorScheme = colorSchemeConverted,
+                typography = Typography,
+                content = content,
+                motionScheme = MotionScheme.expressive()
+            )
+        }
     }
 }
 

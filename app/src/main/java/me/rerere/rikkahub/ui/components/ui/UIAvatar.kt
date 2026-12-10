@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -100,31 +101,8 @@ fun UIAvatar(
     onUpdate: ((Avatar) -> Unit)? = null,
     onClick: (() -> Unit)? = null
 ) {
-    val filesManager: FilesManager = koinInject()
+    // 本项目：只读头像（聊天列表/抽屉等 onUpdate == null）不注册选图/裁剪 ActivityResultLauncher 与编辑弹窗状态
     var showPickOption by remember { mutableStateOf(false) }
-    var showEmojiPicker by remember { mutableStateOf(false) }
-    var showUrlInput by remember { mutableStateOf(false) }
-    var urlInput by remember { mutableStateOf("") }
-
-    fun saveAvatarImage(uri: Uri) {
-        val localUris = filesManager.createChatFilesByContents(listOf(uri))
-        localUris.firstOrNull()?.let { localUri ->
-            onUpdate?.invoke(Avatar.Image(localUri.toString()))
-        }
-    }
-
-    val launchImageCrop = useCropLauncher(
-        onCroppedImageReady = { croppedUri ->
-            saveAvatarImage(croppedUri)
-        },
-        aspectRatio = 1f,
-    )
-
-    val imagePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        uri?.let(launchImageCrop)
-    }
 
     Box(modifier = modifier.then(Modifier.size(32.dp))) {
         Surface(
@@ -197,11 +175,50 @@ fun UIAvatar(
         }
     }
 
+    // 本项目：仅在可编辑头像场景挂载编辑弹窗与 ActivityResultLauncher
+    if (onUpdate != null) {
+        EditableAvatarDialogs(
+            showPickOption = showPickOption,
+            onDismissPickOption = { showPickOption = false },
+            onUpdate = onUpdate,
+        )
+    }
+}
+
+@Composable
+private fun EditableAvatarDialogs(
+    showPickOption: Boolean,
+    onDismissPickOption: () -> Unit,
+    onUpdate: (Avatar) -> Unit,
+) {
+    val filesManager: FilesManager = koinInject()
+    var showEmojiPicker by remember { mutableStateOf(false) }
+    var showUrlInput by remember { mutableStateOf(false) }
+    var urlInput by remember { mutableStateOf("") }
+
+    fun saveAvatarImage(uri: Uri) {
+        val localUris = filesManager.createChatFilesByContents(listOf(uri))
+        localUris.firstOrNull()?.let { localUri ->
+            onUpdate(Avatar.Image(localUri.toString()))
+        }
+    }
+
+    val launchImageCrop = useCropLauncher(
+        onCroppedImageReady = { croppedUri ->
+            saveAvatarImage(croppedUri)
+        },
+        aspectRatio = 1f,
+    )
+
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        uri?.let(launchImageCrop)
+    }
+
     if (showPickOption) {
         AlertDialog(
-            onDismissRequest = {
-                showPickOption = false
-            },
+            onDismissRequest = onDismissPickOption,
             title = {
                 Text(text = stringResource(id = R.string.avatar_change_avatar))
             },
@@ -211,7 +228,7 @@ fun UIAvatar(
                 ) {
                     Button(
                         onClick = {
-                            showPickOption = false
+                            onDismissPickOption()
                             imagePickerLauncher.launch("image/*")
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -220,7 +237,7 @@ fun UIAvatar(
                     }
                     Button(
                         onClick = {
-                            showPickOption = false
+                            onDismissPickOption()
                             showEmojiPicker = true
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -229,7 +246,7 @@ fun UIAvatar(
                     }
                     Button(
                         onClick = {
-                            showPickOption = false
+                            onDismissPickOption()
                             urlInput = ""
                             showUrlInput = true
                         },
@@ -239,8 +256,8 @@ fun UIAvatar(
                     }
                     Button(
                         onClick = {
-                            showPickOption = false
-                            onUpdate?.invoke(Avatar.Dummy)
+                            onDismissPickOption()
+                            onUpdate(Avatar.Dummy)
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -249,11 +266,7 @@ fun UIAvatar(
                 }
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        showPickOption = false
-                    }
-                ) {
+                TextButton(onClick = onDismissPickOption) {
                     Text(stringResource(id = R.string.avatar_cancel))
                 }
             }
@@ -269,7 +282,7 @@ fun UIAvatar(
         ) {
             EmojiPicker(
                 onEmojiSelected = { emoji ->
-                    onUpdate?.invoke(Avatar.Emoji(content = emoji.emoji))
+                    onUpdate(Avatar.Emoji(content = emoji.emoji))
                     showEmojiPicker = false
                 },
                 modifier = Modifier
@@ -301,7 +314,7 @@ fun UIAvatar(
                 TextButton(
                     onClick = {
                         if (urlInput.isNotBlank()) {
-                            onUpdate?.invoke(Avatar.Image(urlInput.trim()))
+                            onUpdate(Avatar.Image(urlInput.trim()))
                             showUrlInput = false
                         }
                     }
@@ -327,15 +340,17 @@ private fun ProceduralAvatar(name: String, modifier: Modifier = Modifier) {
     val (fromColor, toColor) = remember(name) {
         vercelAvatarColors(name.ifBlank { "?" })
     }
-    Canvas(modifier = modifier) {
-        drawRect(
-            brush = Brush.linearGradient(
+    // 本项目：缓存渐变 Brush，避免每帧绘制重新分配
+    Box(
+        modifier = modifier.drawWithCache {
+            val brush = Brush.linearGradient(
                 colors = listOf(fromColor, toColor),
                 start = Offset(0f, 0f),
                 end = Offset(size.width, size.height)
             )
-        )
-    }
+            onDrawBehind { drawRect(brush = brush) }
+        }
+    )
 }
 
 private fun vercelAvatarColors(name: String): Pair<Color, Color> {

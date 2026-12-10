@@ -8,26 +8,27 @@ import me.rerere.rikkahub.data.db.DatabaseMigrationTracker
 private const val TAG = "Migration_32_33"
 
 /**
- * message_node 的索引从 (conversation_id) 换成 (conversation_id, node_index)。
+ * 新增 `conversationentity.rolling_summary`：按对话的滚动压缩摘要（JSON，见 `RollingContextSummary`）。
  *
- * 加载会话时按 node_index 排序分页读取，只有 conversation_id 索引时每一页都要把整个会话的行取出来排序，
- * 耗时随消息数平方增长，几千条消息的会话要好几秒才能打开。
- * 复合索引以 conversation_id 开头，外键级联删除和按会话的查询照样能用，旧索引不再需要。
- * 只建索引、删索引，不改动表里的数据。
+ * 只做新增列，不改上游既有列。旧数据默认空串 = 没有摘要，读取侧按「无摘要」处理，
+ * 因此升级后的第一次请求和启动路径都不会因为这一列出问题。
  */
 val Migration_32_33 = object : Migration(32, 33) {
     override fun migrate(db: SupportSQLiteDatabase) {
-        Log.i(TAG, "migrate: start migrate from 32 to 33 (message_node index)")
+        Log.i(TAG, "migrate: start migrate from 32 to 33 (rolling context summary)")
         DatabaseMigrationTracker.onMigrationStart(32, 33)
+        db.beginTransaction()
         try {
-            db.execSQL(
-                "CREATE INDEX IF NOT EXISTS `index_message_node_conversation_id_node_index` " +
-                    "ON `message_node` (`conversation_id`, `node_index`)"
-            )
-            db.execSQL("DROP INDEX IF EXISTS `index_message_node_conversation_id`")
+            db.ensureRollingSummaryColumn()
+            db.setTransactionSuccessful()
             Log.i(TAG, "migrate: migrate from 32 to 33 success")
         } finally {
+            db.endTransaction()
             DatabaseMigrationTracker.onMigrationEnd()
         }
     }
 }
+
+/** 与 `ConversationEntity.rollingSummary` 的 `defaultValue = ""` 对齐（schema 33 里是 `TEXT NOT NULL DEFAULT ''`） */
+internal const val ADD_ROLLING_SUMMARY_COLUMN =
+    "ALTER TABLE `ConversationEntity` ADD COLUMN `rolling_summary` TEXT NOT NULL DEFAULT ''"

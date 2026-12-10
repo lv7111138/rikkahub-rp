@@ -35,7 +35,22 @@ class AssistantVM(
 
     fun addAssistant(assistant: Assistant) {
         viewModelScope.launch {
-            settingsStore.update { it.copy(assistants = it.assistants.plus(assistant)) }
+            settingsStore.update { settings ->
+                // 同 id 已存在时按「并集」合并：角色卡导入会先把助手落库、再挂内嵌世界书，
+                // 这里如果整份覆盖，会把刚绑好的 lorebookIds 与正则冲掉。
+                val existing = settings.assistants.firstOrNull { it.id == assistant.id }
+                val merged = if (existing == null) {
+                    assistant
+                } else {
+                    assistant.copy(
+                        lorebookIds = existing.lorebookIds + assistant.lorebookIds,
+                        regexes = existing.regexes + assistant.regexes,
+                    )
+                }
+                settings.copy(
+                    assistants = settings.assistants.filterNot { it.id == assistant.id } + merged,
+                )
+            }
         }
     }
 

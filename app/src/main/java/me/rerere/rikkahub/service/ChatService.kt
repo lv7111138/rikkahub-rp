@@ -38,6 +38,7 @@ import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.finishReasoning
 import me.rerere.ai.ui.isEmptyInputMessage
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.AppScope
@@ -46,6 +47,7 @@ import me.rerere.rikkahub.data.ai.ChatRequestFactory
 import me.rerere.rikkahub.data.ai.ChatTurnContext
 import me.rerere.rikkahub.data.ai.ConversationMetaGenerator
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
+import me.rerere.rikkahub.data.ai.OracleService
 import me.rerere.rikkahub.data.ai.TranslationHandler
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.prompts.buildCompressPrompt
@@ -58,6 +60,9 @@ import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.files.ChatDraftStore
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.ai.transformers.mergeAdjacentTextParts
+import me.rerere.rikkahub.data.ai.transformers.replaceRegexesForLayer
+import me.rerere.rikkahub.data.ai.transformers.storageLayerRegexes
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.model.cancelInterruptedTools
@@ -89,6 +94,7 @@ import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.time.Instant
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.seconds
@@ -127,6 +133,8 @@ class ChatService(
     private val filesManager: FilesManager,
     private val folderRepository: FolderRepository,
     private val backgroundShellManager: BackgroundShellManager,
+    // 本项目：落拍感应把汇报写进拍列表（拍列表的读写只有 OracleService.updateBeatPlan 一条路）
+    private val oracleService: OracleService,
     private val draftStore: ChatDraftStore,
 ) {
     /** 一次 agent 运行发给模型的消息，和回复要写进的节点 */
@@ -159,6 +167,16 @@ class ChatService(
         /** 没能完成：错误已经报告给用户，消息队列也已暂停 */
         data object Failed : TurnResult
     }
+
+    /**
+     * 本轮生成开始的时间戳（按会话）。
+     *
+     * 抗截断（`<Interleaving>`）那类代理会把正文攒在服务端、一口气吐给客户端：
+     * agent 循环里记的 `generationTimeMs` 只覆盖"最后一口气"那一小段，
+     * 用吐字量除以它就会算出几千 tok/s。这里按**用户按下发送到这一轮结束**记，
+     * 才是用户感知到的速度。
+     */
+    private val turnStartedAt = java.util.concurrent.ConcurrentHashMap<Uuid, Long>()
 
     private val conversationStore = object : ConversationStore {
         override suspend fun prepareWrite(): (Conversation) -> Conversation {
@@ -236,6 +254,113 @@ class ChatService(
         }
     }
 
+
+    /**
+     * 本项目：把一轮生成收尾（关闭推理计时 + 写入真实生成耗时 + 应用落库层正则 + 同步写入行动选项）
+     * 合并到**单次内存更新 + 单次 flush()** 中完成，避免过去连续 3~4 次全库重写与 FTS 建索引
+     * 在长对话下导致生成完成后还卡顿 5~10 秒才吐出行动选项。
+     */
+    private suspend fun finalizeTurnPersistence(
+        session: ConversationSession,
+        targetNodeId: Uuid,
+        applyInlineOptions: Boolean,
+        targetMessageId: Uuid? = null,
+    ) {
+        val conversationId = session.id
+        val startedAt = turnStartedAt.remove(conversationId)
+        val elapsed = startedAt?.let { (System.currentTimeMillis() - it).coerceAtLeast(1) }
+        val settings = runCatching { settingsStore.awaitLoaded() }.getOrNull()
+        val storedOptions = if (applyInlineOptions) {
+            me.rerere.rikkahub.data.ai.InlineOptionsStore.take(conversationId.toString())
+        } else {
+            null
+        }
+
+        session.update { current ->
+            // 1. 结束所有推理计时（原 ConversationSession.finishGeneration 的内存动作）
+            var next = current.copy(
+                messageNodes = current.messageNodes.map { node ->
+                    node.copy(messages = node.messages.map { it.finishReasoning() })
+                },
+                updateAt = Instant.now(),
+            )
+
+            // 2. 写入本轮真实耗时（按单次生成计时，精确写入本次实际产出的消息，不误改其它分支）
+            if (elapsed != null && targetMessageId != null) {
+                next = next.withMessageGenerationTime(
+                    targetNodeId = targetNodeId,
+                    targetMessageId = targetMessageId,
+                    elapsedMs = elapsed,
+                )
+            }
+
+            // 3. 在落库正则之前兜底提取并剥离行动选项（避免用户正则先吃掉 <options>）
+            val isLastNode = next.messageNodes.lastOrNull()?.id == targetNodeId
+            var resolvedOptions = if (applyInlineOptions && isLastNode) storedOptions else null
+            if (applyInlineOptions && isLastNode) {
+                val targetMsg = next.messageNodes.find { it.id == targetNodeId }?.currentMessage
+                    ?.takeIf { it.role == MessageRole.ASSISTANT }
+                if (targetMsg != null) {
+                    var extractedFromParts: List<String>? = null
+                    var partsChanged = false
+                    val cleanedParts = targetMsg.parts.map { part ->
+                        if (part is UIMessagePart.Text) {
+                            val (cleaned, opts) = me.rerere.rikkahub.data.ai.prompts.InlineOptions.extract(part.text)
+                            if (opts.isNotEmpty()) extractedFromParts = opts
+                            if (cleaned != part.text) {
+                                partsChanged = true
+                                part.copy(text = cleaned)
+                            } else part
+                        } else part
+                    }
+                    if (resolvedOptions == null) {
+                        resolvedOptions = extractedFromParts?.takeIf { it.isNotEmpty() }
+                    }
+                    if (partsChanged) {
+                        val updatedMsg = targetMsg.copy(parts = cleanedParts)
+                        next = next.updateCurrentMessages(
+                            next.currentMessages.map { if (it.id == targetMsg.id) updatedMsg else it }
+                        )
+                    }
+                }
+            }
+
+            // 4. 应用落库层正则（只跑「两个都不选」的脚本）
+            if (settings != null) {
+                val assistant = settings.getAssistantOf(next)
+                val regexes = assistant.regexes.storageLayerRegexes()
+                if (regexes.isNotEmpty()) {
+                    val targetMessage = next.messageNodes.find { it.id == targetNodeId }?.currentMessage
+                        ?.takeIf { it.role == MessageRole.ASSISTANT }
+                        ?: next.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT }
+                    val last = targetMessage?.let { listOf(it).mergeAdjacentTextParts().first() }
+                    if (last != null) {
+                        val replaced = listOf(last).replaceRegexesForLayer(
+                            assistant = assistant,
+                            regexes = regexes,
+                            conversationId = next.id.toString(),
+                        ).first()
+                        if (replaced != last) {
+                            next = next.updateCurrentMessages(
+                                next.currentMessages.map { if (it.id == last.id) replaced else it }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 5. 若本轮提取到了行动选项，随本次唯一 flush 同步写入 chatSuggestions
+            if (resolvedOptions != null && isLastNode) {
+                next = next.copy(chatSuggestions = resolvedOptions)
+            }
+            next
+        }
+
+        // 单次落库（包含上面全部更新 + FTS 索引）
+        runCatching { session.flush() }
+            .onFailure { Log.w(TAG, "Failed to flush finalized turn of $conversationId", it) }
+    }
+
     private fun onSessionGenerationFinished(session: ConversationSession, cause: Throwable?) {
         // 取消只来自停止（已自行暂停）或删除，这里再暂停会盖掉停止后用户发送时恢复的队列
         if (cause != null && cause !is CancellationException) session.inbox.pause()
@@ -243,6 +368,7 @@ class ChatService(
             session.inbox.failReplyWaiters(context.getString(R.string.chat_page_voice_tool_approval))
         }
         appScope.launch {
+            // 正文正则的落库层：先把「两个都不选」的脚本写进最后一条助手消息
             // 先压缩再处理收件箱：压缩任务结束时会再回到这里
             if (cause == null && launchAutoCompressIfNeeded(session) != null) return@launch
             dispatchInbox(session.id)
@@ -260,6 +386,10 @@ class ChatService(
 
     fun getConversationFlow(conversationId: Uuid): StateFlow<Conversation> =
         sessionManager.getConversationFlow(conversationId)
+
+    /** 手动压缩上下文用：会话的内存状态（生成中判定 / 进度文案 / 手动压缩任务） */
+    fun sessionOf(conversationId: Uuid): ConversationSession =
+        sessionManager.getOrCreate(conversationId)
 
     /** 会话的最新内容：已加载的以内存为准，否则读数据库 */
     suspend fun getConversation(conversationId: Uuid): Conversation? =
@@ -450,8 +580,9 @@ class ChatService(
         if (content.isEmptyInputMessage()) return
         val session = sessionManager.getOrCreate(conversationId)
         synchronized(session) {
-            // 没有排队的用户输入时，新消息就是用户要继续的意思；等待中的通知跟着这一轮发出
-            if (session.inbox.state.value.messages.isEmpty()) session.inbox.resume()
+            // 本项目：用户主动发送就是继续。队列里可能还留着上次停止/失败后没派发的消息，
+            // 以前只在队列为空时恢复，导致取消后怎么发都进不了模型；这里先恢复再入队。
+            session.inbox.resume()
             session.inbox.enqueue(content, answer)
             dispatchInbox(conversationId)
         }
@@ -642,6 +773,172 @@ class ChatService(
         }
     }
 
+    /**
+     * 本项目：手动二次生成——以指定助手回复为初稿，直接执行一次批评并重写，
+     * 结果作为同一消息节点的新分支写入并自动选中（即使助手的自动二次生成开关处于关闭状态也可用）。
+     * [userSuggestion] 为用户可选输入的重写建议，留空时按默认反思重写流程执行。
+     */
+    fun autoRewriteAtMessage(
+        conversationId: Uuid,
+        messageId: Uuid,
+        userSuggestion: String? = null,
+    ) {
+        val session = sessionManager.getOrCreate(conversationId)
+        synchronized(session) {
+            val previousJob = session.getJob()
+            val job = launchGenerationJob(conversationId = conversationId) {
+                try {
+                    previousJob?.join()
+                    session.replyMessageId.value = null
+                    ensureInitialized(session)
+                    val node = session.state.value.getMessageNodeByMessageId(messageId)
+                        ?: return@launchGenerationJob
+                    if (node.role != MessageRole.ASSISTANT) return@launchGenerationJob
+                    val draftMessage = node.messages.find { it.id == messageId } ?: node.currentMessage
+                    val rawDraftText = draftMessage.toText().trim()
+                    val draftText = me.rerere.rikkahub.data.ai.AutoRewrite.sanitizeDraftForRewrite(rawDraftText)
+                        .ifBlank { rawDraftText }
+                    if (draftText.isEmpty()) return@launchGenerationJob
+
+                    runManualAutoRewrite(
+                        session = session,
+                        targetNodeId = node.id,
+                        draftText = draftText,
+                        userSuggestion = userSuggestion,
+                    )
+                    _generationDoneFlow.emit(conversationId)
+                } catch (e: Exception) {
+                    reportFailure(session, e, R.string.error_title_regenerate_message)
+                }
+            }
+
+            session.setJob(job)
+        }
+    }
+
+    /** 本项目：执行单次手动二次生成（跳过第一轮草稿，直接用当前聊天模型批评并重写指定初稿）。 */
+    private suspend fun runManualAutoRewrite(
+        session: ConversationSession,
+        targetNodeId: Uuid,
+        draftText: String,
+        userSuggestion: String? = null,
+    ): TurnResult {
+        val conversationId = session.id
+        session.replyMessageId.value = null
+        var senderName = ""
+        try {
+            val settings = settingsStore.awaitLoaded()
+            val conversation = session.update { latest ->
+                val untilNode = latest.messageNodes.indexOfFirst { it.id == targetNodeId }
+                    .takeIf { it != -1 }
+                    ?: latest.messageNodes.size
+                val isLastNode = latest.messageNodes.lastOrNull()?.id == targetNodeId
+                val cleared = if (isLastNode) latest.copy(chatSuggestions = emptyList()) else latest
+                cleared.withoutUnresumableToolCalls(untilNode)
+            }
+
+            val target = replyTargetOf(conversation, regenerateNodeId = targetNodeId)
+            val finalTurn = requestFactory.createContext(settings, conversation).withAutoRewritePreFold()
+            senderName = if (finalTurn.assistant.useAssistantAvatar) {
+                finalTurn.assistant.name.ifEmpty { context.getString(R.string.assistant_page_default_assistant) }
+            } else {
+                finalTurn.model.displayName
+            }
+            warnIfToolsUnavailable(finalTurn, conversationId)
+
+            turnStartedAt[conversationId] = System.currentTimeMillis()
+            var finishReason: AgentFinishReason? = null
+            var rewriteMessageId: Uuid? = null
+            try {
+                me.rerere.rikkahub.data.ai.InlineOptionsStore.take(conversationId.toString())
+                session.processingStatus.value = "正在反思并重写…"
+                val rewriteHistory = me.rerere.rikkahub.data.ai.AutoRewrite.buildRewriteHistory(
+                    history = target.history,
+                    draftText = draftText,
+                    userSuggestion = userSuggestion,
+                )
+                val (rewriteRequest, rewriteHooks) = requestFactory.createAgent(
+                    turn = finalTurn,
+                    messages = rewriteHistory,
+                    processingStatus = session.processingStatus,
+                    takePendingParts = session.inbox::takeNotices,
+                )
+                runAgent(rewriteRequest, rewriteHooks).flowOn(Dispatchers.IO).collect { event ->
+                    when (event) {
+                        is AgentEvent.MessageUpdated -> {
+                            session.processingStatus.value = null
+                            session.update { it.upsertMessage(targetNodeId, event.message) }
+                            session.replyMessageId.value = event.message.id
+                            rewriteMessageId = event.message.id
+                            appEventBus.tryEmit(
+                                AppEvent.ChatGenerationUpdate(conversationId, event.message, senderName)
+                            )
+                        }
+
+                        is AgentEvent.Retrying -> {
+                            logRetry(event.attempt)
+                            session.processingStatus.value = retryStatus(event.attempt)
+                        }
+
+                        is AgentEvent.Finished -> {
+                            Log.i(TAG, "runManualAutoRewrite: finished (${event.reason})")
+                            finishReason = event.reason
+                        }
+                    }
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    session.processingStatus.value = null
+                    finalizeTurnPersistence(
+                        session = session,
+                        targetNodeId = targetNodeId,
+                        targetMessageId = rewriteMessageId,
+                        applyInlineOptions = finishReason != null && finishReason !is AgentFinishReason.AwaitingApproval,
+                    )
+                    val preview = session.state.value.messageNodes
+                        .find { it.id == targetNodeId }
+                        ?.currentMessage
+                        ?.toText()?.take(50)?.trim()
+                        ?: ""
+                    appEventBus.emit(
+                        AppEvent.ChatGenerationEnded(
+                            conversationId = conversationId,
+                            senderName = senderName,
+                            contentPreview = preview,
+                        )
+                    )
+                }
+            }
+
+            val reason = checkNotNull(finishReason)
+            if (reason !is AgentFinishReason.AwaitingApproval) {
+                sessionManager.launchWithSession(conversationId) { generateTitle(conversationId) }
+                if (finalTurn.assistant.enableMemory) memoryConsolidationScheduler.onTurnFinished(session.state.value)
+            }
+            return TurnResult.Finished(reason)
+        } catch (e: CancellationException) {
+            appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
+            throw e
+        } catch (e: InvalidMcpServerNamesException) {
+            session.inbox.pause()
+            addError(
+                error = IllegalStateException(
+                    context.getString(R.string.error_mcp_invalid_server_name, e.names.joinToString(", "))
+                ),
+                conversationId = conversationId,
+            )
+            return TurnResult.Failed
+        } catch (e: Exception) {
+            appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
+            session.inbox.pause()
+            e.printStackTrace()
+            addError(e, conversationId, title = context.getString(R.string.error_title_generation))
+            Logging.log(TAG, "runManualAutoRewrite: $e")
+            Logging.log(TAG, e.stackTraceToString())
+            return TurnResult.Failed
+        }
+    }
+
     // ---- 处理工具调用审批 ----
 
     fun handleToolApproval(
@@ -727,15 +1024,34 @@ class ChatService(
             // 中途压缩把检查点插在回复之后；重新生成较早的消息时后面还有别的节点，不压缩
             val canCompress = regenerateNodeId == null || conversation.messageNodes.lastOrNull()?.id == regenerateNodeId
 
-            val turn = requestFactory.createContext(settings, conversation)
+            // 本项目：二次生成（开启且非工具审批续写时，第一轮用草稿模型生成初稿，第二轮用当前聊天模型批评重写）
+            val baseAssistant = settings.getAssistantOf(conversation)
+            val isToolContinuation = target.continuedMessageId != null
+            val shouldAutoRewrite = me.rerere.rikkahub.data.ai.AutoRewrite.isEnabled(baseAssistant) && !isToolContinuation
+            val draftOverride = if (shouldAutoRewrite) {
+                me.rerere.rikkahub.data.ai.AutoRewrite.resolveDraftModelAndProvider(settings, baseAssistant)
+            } else {
+                null
+            }
+            val finalTurn = requestFactory.createContext(settings, conversation)
+            val turn = if (draftOverride != null) {
+                requestFactory.createContext(settings, conversation, modelOverride = draftOverride)
+            } else {
+                finalTurn
+            }
             senderName = if (turn.assistant.useAssistantAvatar) {
                 turn.assistant.name.ifEmpty { context.getString(R.string.assistant_page_default_assistant) }
             } else {
-                turn.model.displayName
+                finalTurn.model.displayName
             }
-            warnIfToolsUnavailable(turn, conversationId)
+            warnIfToolsUnavailable(finalTurn, conversationId)
 
+            turnStartedAt[conversationId] = System.currentTimeMillis()
             var finishReason: AgentFinishReason? = null
+            // 本项目：精确记录第一轮初稿消息 id，防止二次生成误取上一轮或其他节点的助手消息
+            var draftMessageId: Uuid? = null
+            // 本项目：记录当前这一轮（初稿或重写）实际产出的助手消息 id，供收尾精准写入生成耗时
+            var activeMessageId: Uuid? = target.continuedMessageId
             // 上一段是压缩后新开的；摘要加系统提示词本身就超过阈值时再压也没用，这一轮不再压缩
             var afterCompression = false
             var compressionUseless = false
@@ -769,6 +1085,8 @@ class ChatService(
                                 session.processingStatus.value = null
                                 session.update { it.upsertMessage(replyNodeId, event.message) }
                                 session.replyMessageId.value = event.message.id
+                                draftMessageId = event.message.id
+                                activeMessageId = event.message.id
                                 // 通知等边缘副作用由 ChatNotificationManager 消费；
                                 // tryEmit 不挂起，事件丢失只影响单次通知更新，不能反压生成链
                                 appEventBus.tryEmit(
@@ -801,18 +1119,124 @@ class ChatService(
                     // 压缩成功：检查点在末尾，新开一条回复；失败：接着刚才那条回复写
                     target = replyTargetOf(session.state.value, regenerateNodeId = null)
                     session.replyMessageId.value = target.continuedMessageId
+                    activeMessageId = target.continuedMessageId
+                }
+
+                // 本项目：二次生成第二轮——第一轮正常完成且有正文时，先结算第一轮真实耗时并对第 1 分支应用落库正则，
+                // 再重置计时器、剥离初稿中的显式思维链标签，将其封入 <draft_to_rewrite> 并附带明确边界说明
+                // 追加到本轮用户消息临时副本上，调用当前聊天模型生成第 2 分支并自动选中。
+                if (shouldAutoRewrite && finishReason == AgentFinishReason.Completed) {
+                    val draftElapsed = turnStartedAt[conversationId]?.let {
+                        (System.currentTimeMillis() - it).coerceAtLeast(1)
+                    }
+                    // 第一轮初稿先结算真实耗时与推理计时，再做落库层正则（不抢走 inlineOptions）
+                    runCatching {
+                        val settingsNow = settingsStore.awaitLoaded()
+                        session.update { current ->
+                            var updated = current
+                            val resolvedDraftId = draftMessageId
+                                ?: updated.messageNodes.find { it.id == target.nodeId }?.currentMessage
+                                    ?.takeIf { it.role == MessageRole.ASSISTANT }?.id
+                            if (resolvedDraftId != null && draftElapsed != null) {
+                                updated = updated.withMessageGenerationTime(
+                                    targetNodeId = target.nodeId,
+                                    targetMessageId = resolvedDraftId,
+                                    elapsedMs = draftElapsed,
+                                )
+                            }
+                            val assistantNow = settingsNow.getAssistantOf(updated)
+                            val regexes = assistantNow.regexes.storageLayerRegexes()
+                            if (regexes.isEmpty()) return@update updated
+                            val targetMsg = updated.messageNodes.find { it.id == target.nodeId }?.let { node ->
+                                resolvedDraftId?.let { id -> node.messages.find { it.id == id } }
+                                    ?: node.currentMessage
+                            }?.takeIf { it.role == MessageRole.ASSISTANT }
+                            val last = targetMsg?.let { listOf(it).mergeAdjacentTextParts().first() } ?: return@update updated
+                            val replaced = listOf(last).replaceRegexesForLayer(
+                                assistant = assistantNow,
+                                regexes = regexes,
+                                conversationId = updated.id.toString(),
+                            ).first()
+                            if (replaced == last) updated
+                            else updated.updateCurrentMessages(
+                                updated.currentMessages.map { if (it.id == last.id) replaced else it }
+                            )
+                        }
+                    }
+                    val draftNode = session.state.value.messageNodes.find { it.id == target.nodeId }
+                    val draftMessage = draftMessageId?.let { id ->
+                        draftNode?.messages?.find { it.id == id }
+                    } ?: draftNode?.currentMessage?.takeIf { it.role == MessageRole.ASSISTANT }
+                    val rawDraftText = draftMessage
+                        ?.toText()
+                        ?.trim()
+                        .orEmpty()
+                    val shouldSkipRewrite = me.rerere.rikkahub.data.ai.AutoRewrite.shouldSkipRewriteForDraft(rawDraftText)
+                    val draftText = if (shouldSkipRewrite) {
+                        Log.i(TAG, "runTurn(autoRewrite): skipped because draft is empty, refusal, or error")
+                        ""
+                    } else {
+                        me.rerere.rikkahub.data.ai.AutoRewrite.sanitizeDraftForRewrite(rawDraftText)
+                    }
+                    if (draftText.isNotEmpty()) {
+                        // 本项目：第二轮独立计时，避免把第一轮耗时叠加到第二轮里拉低 tok/s
+                        turnStartedAt[conversationId] = System.currentTimeMillis()
+                        activeMessageId = null
+                        me.rerere.rikkahub.data.ai.InlineOptionsStore.take(conversationId.toString())
+                        session.replyMessageId.value = null
+                        session.processingStatus.value = "正在反思并重写…"
+                        val rewriteNodeId = target.nodeId
+                        val rewriteHistory = me.rerere.rikkahub.data.ai.AutoRewrite.buildRewriteHistory(
+                            history = target.history,
+                            draftText = draftText,
+                        )
+                        val (rewriteRequest, rewriteHooks) = requestFactory.createAgent(
+                            turn = finalTurn,
+                            messages = rewriteHistory,
+                            processingStatus = session.processingStatus,
+                            takePendingParts = session.inbox::takeNotices,
+                        )
+                        finishReason = null
+                        runAgent(rewriteRequest, rewriteHooks).flowOn(Dispatchers.IO).collect { event ->
+                            when (event) {
+                                is AgentEvent.MessageUpdated -> {
+                                    session.processingStatus.value = null
+                                    session.update { it.upsertMessage(rewriteNodeId, event.message) }
+                                    session.replyMessageId.value = event.message.id
+                                    activeMessageId = event.message.id
+                                    appEventBus.tryEmit(
+                                        AppEvent.ChatGenerationUpdate(conversationId, event.message, senderName)
+                                    )
+                                }
+
+                                is AgentEvent.Retrying -> {
+                                    logRetry(event.attempt)
+                                    session.processingStatus.value = retryStatus(event.attempt)
+                                }
+
+                                is AgentEvent.Finished -> {
+                                    Log.i(TAG, "runTurn(autoRewrite): finished (${event.reason})")
+                                    finishReason = event.reason
+                                }
+                            }
+                        }
+                    }
                 }
             } finally {
                 withContext(NonCancellable) {
                     session.processingStatus.value = null
-                    // 可能被取消了，或者意外结束，兜底保存
-                    val finished = session.finishGeneration()
+                    finalizeTurnPersistence(
+                        session = session,
+                        targetNodeId = target.nodeId,
+                        targetMessageId = activeMessageId,
+                        applyInlineOptions = finishReason != null && finishReason !is AgentFinishReason.AwaitingApproval,
+                    )
                     // 生成结束：取消 Live Update 通知，后台时发送完成通知
                     appEventBus.emit(
                         AppEvent.ChatGenerationEnded(
                             conversationId = conversationId,
                             senderName = senderName,
-                            contentPreview = finished.currentMessages.lastOrNull()
+                            contentPreview = session.state.value.currentMessages.lastOrNull()
                                 ?.toText()?.take(50)?.trim() ?: "",
                         )
                     )
@@ -823,7 +1247,6 @@ class ChatService(
             // 等待审批时这一轮还没结束，标题、建议和记忆整理等审批之后再做
             if (reason !is AgentFinishReason.AwaitingApproval) {
                 sessionManager.launchWithSession(conversationId) { generateTitle(conversationId) }
-                sessionManager.launchWithSession(conversationId) { generateSuggestion(conversationId) }
                 if (turn.assistant.enableMemory) memoryConsolidationScheduler.onTurnFinished(session.state.value)
             }
             return TurnResult.Finished(reason)
@@ -958,39 +1381,10 @@ class ChatService(
         }
     }
 
-    // ---- 生成建议 ----
-
-    private suspend fun generateSuggestion(conversationId: Uuid): Unit = withContext(Dispatchers.IO) {
-        sessionManager.withSession<Unit>(conversationId) { session ->
-            runCatching {
-                val settings = settingsStore.awaitLoaded()
-                if (!settings.enableSuggestion) return@runCatching
-
-                // 上一轮的建议在这一轮开始时已经清掉了
-                ensureInitialized(session)
-                val incarnation = session.incarnation
-                val suggestions = metaGenerator.generateSuggestions(settings, session.state.value)
-                    ?: return@runCatching
-
-                // 只写建议这一列，理由同标题
-                session.updateMetadata(
-                    transform = { it.copy(chatSuggestions = suggestions) },
-                    persist = { conversationRepo.updateChatSuggestions(conversationId, suggestions) },
-                    expectedIncarnation = incarnation,
-                )
-            }.onFailure {
-                it.printStackTrace()
-            }
-        }
-    }
-
     // ---- 压缩对话历史 ----
 
     /**
-     * 开始把上一个检查点之后的消息压缩成摘要检查点，不等它完成。
-     *
-     * 压缩和生成一样在会话的任务槽里跑：聊天页显示压缩中，切换对话、离开页面都不影响，停止生成可以取消；
-     * 失败报告到这个对话的错误里。返回失败只表示没能开始，比如正在生成。
+     * 把上一个检查点之后的消息压缩成摘要检查点。
      *
      * [keepRecentMessages] 为 0 时压缩全部消息，请求和上一轮对话前缀一致，缓存命中最好；
      * 大于 0 时最近的这些消息不参与压缩、留在检查点之后，对话已经超出模型上下文、整段发不出去时用来缩小压缩请求。
@@ -1000,8 +1394,9 @@ class ChatService(
         additionalPrompt: String,
         keepRecentMessages: Int = 0,
     ): Result<Unit> = runCatching {
-        withLoadedSession(conversationId) { session ->
-            synchronized(session) {
+        withLoadedSession<Unit>(conversationId) { session ->
+            val result = CompletableDeferred<Unit>()
+            val job = synchronized(session) {
                 // 生成中的回复还没写完，压缩不到它，检查点也不能插到它前面。
                 // 等审批时允许压缩：保留区可以把待审批的工具留在检查点之后
                 check(session.getJob() == null) { context.getString(R.string.chat_page_compress_blocked_generating) }
@@ -1010,12 +1405,15 @@ class ChatService(
                     additionalPrompt = additionalPrompt,
                     keepRecentMessages = keepRecentMessages,
                     clearSuggestions = true,
-                ) { result ->
-                    // 停止生成取消的不算失败，addError 会忽略
-                    result.onFailure { e ->
-                        addError(e, session.id, title = context.getString(R.string.error_title_compress_conversation))
-                    }
-                }
+                    onResult = result::completeWith,
+                )
+            }
+            try {
+                result.await()
+            } catch (e: CancellationException) {
+                // 压缩弹窗取消时调用方被取消，压缩任务跟着取消
+                job.cancel()
+                throw e
             }
         }
     }
@@ -1494,6 +1892,57 @@ class ChatService(
         }
     }
 
+    /**
+     * 本项目：「AI校正 / 手动校正」把改好的那一段按字符偏移写回，**追加成新的一版**而不是覆盖原文。
+     *
+     * 与 [editMessage] 的区别：这里不做用户输入预处理（OCR / base64 / 用户正则），
+     * 只按偏移保鲜替换，避免结构化标签被再加工。
+     */
+    suspend fun applySelectionFix(
+        conversationId: Uuid,
+        messageId: Uuid,
+        start: Int,
+        end: Int,
+        replacement: String,
+        allowEmpty: Boolean = false,
+    ): Uuid? {
+        if (!allowEmpty && replacement.isBlank()) return null
+        var createdId: Uuid? = null
+        mutate(conversationId) { conversation ->
+            var changed = false
+            val nodes = conversation.messageNodes.map { node ->
+                val original = node.messages.firstOrNull { it.id == messageId } ?: return@map node
+                val textParts = original.parts.filterIsInstance<UIMessagePart.Text>()
+                val fullText = textParts.joinToString("") { it.text }
+                if (start < 0 || end > fullText.length || start >= end) return@map node
+                val newFullText = fullText.substring(0, start) + replacement + fullText.substring(end)
+                if (newFullText.isBlank()) return@map node
+                changed = true
+                // 选段可能跨多个文本段，写回时合并成一段；非文本段（图片/工具调用）保持原位置
+                val firstText = textParts.first()
+                val rebuilt = buildList {
+                    original.parts.forEach { part ->
+                        when {
+                            part is UIMessagePart.Text && part === firstText ->
+                                add(UIMessagePart.Text(newFullText))
+
+                            part is UIMessagePart.Text -> Unit // 已合并
+                            else -> add(part)
+                        }
+                    }
+                }
+                val newId = Uuid.random()
+                createdId = newId
+                node.copy(
+                    messages = node.messages + original.copy(id = newId, parts = rebuilt),
+                    selectIndex = node.messages.size,
+                )
+            }
+            if (changed) conversation.copy(messageNodes = nodes) else conversation
+        }
+        return createdId
+    }
+
     suspend fun forkConversationAtMessage(
         conversationId: Uuid,
         messageId: Uuid
@@ -1562,7 +2011,37 @@ class ChatService(
         if (jobs.isEmpty()) return
         jobs.forEach { it.join() }
         if (session.isInitialized) finishInterruptedPendingTools(session)
+        // 本项目：停止期间用户可能已经发过新消息并恢复了队列；任务收尾后再派发一次，
+        // 否则那条消息会一直躺在暂停的队列里。
+        dispatchInbox(conversationId)
     }
+}
+
+/**
+ * 本项目：把单次生成的真实耗时写入指定节点中的指定助手消息。
+ *
+ * 按 [targetMessageId] 精确匹配，避免二次生成时把两轮总耗时算进第 2 轮、
+ * 或第 2 轮中途取消/失败时误改第 1 轮已记好的耗时。
+ */
+internal fun Conversation.withMessageGenerationTime(
+    targetNodeId: Uuid,
+    targetMessageId: Uuid,
+    elapsedMs: Long,
+): Conversation {
+    var changed = false
+    val updatedNodes = messageNodes.map { node ->
+        if (node.id != targetNodeId) return@map node
+        val updatedMessages = node.messages.map { msg ->
+            if (msg.id == targetMessageId && msg.role == MessageRole.ASSISTANT && msg.generationTimeMs != elapsedMs) {
+                changed = true
+                msg.copy(generationTimeMs = elapsedMs)
+            } else {
+                msg
+            }
+        }
+        if (changed) node.copy(messages = updatedMessages) else node
+    }
+    return if (changed) copy(messageNodes = updatedNodes) else this
 }
 
 // 一批工具按顺序执行，最后一个有了结果就是都执行完了；模型开始回复后末尾是新内容，不再成立

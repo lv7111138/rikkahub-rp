@@ -5,6 +5,7 @@ import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Refresh03
+import me.rerere.hugeicons.stroke.Sorting01
 import me.rerere.hugeicons.stroke.Tick01
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -70,7 +72,7 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.data.ai.transformers.DefaultPlaceholderProvider
+import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
 import me.rerere.rikkahub.data.ai.transformers.TransformerContext
 import me.rerere.rikkahub.data.datastore.Settings
@@ -84,11 +86,11 @@ import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
-import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.components.ui.TextArea
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.components.ui.longPressReorder
 import me.rerere.rikkahub.ui.components.ui.switchItem
+import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.ChatFontProvider
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
@@ -149,6 +151,7 @@ private fun AssistantPromptContent(
 ) {
     val context = LocalContext.current
     val templateTransformer = koinInject<TemplateTransformer>()
+    val navController = LocalNavController.current
 
     Column(
         modifier = Modifier
@@ -182,30 +185,7 @@ private fun AssistantPromptContent(
                     maxLines = 10
                 )
 
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.assistant_page_available_variables),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        DefaultPlaceholderProvider.placeholders.forEach { (k, info) ->
-                            Tag(
-                                onClick = {
-                                    systemPromptValue.insertAtCursor("{{$k}}")
-                                }
-                            ) {
-                                info.displayName()
-                                Text(": {{$k}}")
-                            }
-                        }
-                    }
-                }
+                AssistantVariableRow(onInsert = { systemPromptValue.insertAtCursor(it) })
             }
             switchItem(
                 checked = assistant.allowConversationSystemPrompt,
@@ -224,6 +204,20 @@ private fun AssistantPromptContent(
                 },
             )
         }
+
+
+        // 本项目：设定摘要卡片（剧情助手四个功能的输入）
+        AdvanceContextCard(
+            assistant = assistant,
+            onUpdate = onUpdate,
+            oracleService = koinInject(),
+        )
+
+        // 本项目：剧情参谋 / 大纲参谋自定义提示词（绑定角色卡，最高优先级；系统格式协议锁定）
+        AdvisorCustomPromptCard(
+            assistant = assistant,
+            onUpdate = onUpdate,
+        )
 
         CardGroup {
             formItem(
@@ -449,17 +443,31 @@ private fun AssistantPromptContent(
             title = stringResource(R.string.assistant_page_regex_title),
             description = stringResource(R.string.assistant_page_regex_desc),
             action = {
-                SectionAddButton(
-                    onClick = {
-                        onUpdate(
-                            assistant.copy(
-                                regexes = assistant.regexes + AssistantRegex(
-                                    id = Uuid.random()
-                                )
-                            )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    // 「高级编辑」：跳到集中管理页（导入/导出、作用域、本地测试都在那）
+                    IconButton(
+                        onClick = { navController.navigate(Screen.TavernRegex(assistant.id.toString())) },
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.Sorting01,
+                            contentDescription = stringResource(R.string.tavern_regex_advanced_edit),
                         )
                     }
-                )
+                    SectionAddButton(
+                        onClick = {
+                            onUpdate(
+                                assistant.copy(
+                                    regexes = assistant.regexes + AssistantRegex(
+                                        id = Uuid.random()
+                                    )
+                                )
+                            )
+                        }
+                    )
+                }
             },
         )
         var expandedIds by remember { mutableStateOf(emptySet<Uuid>()) }
@@ -701,9 +709,13 @@ private fun AssistantRegexCard(
                             onCheckedChange = { visualOnly ->
                                 onUpdate(
                                     assistant.copy(
+                                        // 对齐酒馆：仅显示 / 仅提示词 互斥
                                         regexes = assistant.regexes.mapIndexed { i, reg ->
                                             if (i == index) {
-                                                reg.copy(visualOnly = visualOnly)
+                                                reg.copy(
+                                                    visualOnly = visualOnly,
+                                                    promptOnly = if (visualOnly) false else reg.promptOnly,
+                                                )
                                             } else {
                                                 reg
                                             }
@@ -711,6 +723,35 @@ private fun AssistantRegexCard(
                                     )
                                 )
                             }
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Checkbox(
+                            checked = regex.promptOnly,
+                            onCheckedChange = { promptOnly ->
+                                onUpdate(
+                                    assistant.copy(
+                                        regexes = assistant.regexes.mapIndexed { i, reg ->
+                                            if (i == index) {
+                                                reg.copy(
+                                                    promptOnly = promptOnly,
+                                                    visualOnly = if (promptOnly) false else reg.visualOnly,
+                                                )
+                                            } else {
+                                                reg
+                                            }
+                                        }
+                                    )
+                                )
+                            }
+                        )
+                        Text(
+                            text = stringResource(R.string.assistant_page_regex_prompt_only),
+                            style = MaterialTheme.typography.labelMedium
                         )
                     }
                 }

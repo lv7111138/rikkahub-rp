@@ -608,6 +608,34 @@ class AgentLoopTest {
         assertEquals(0, noticeHooks.calls)
         assertTrue(message.parts.none { it is UIMessagePart.Notice })
     }
+
+    @Test
+    fun `prepareStep dynamic tools are sent to provider and executable`() = runTest {
+        val dynamicTool = tool("dynamic_carrier") { ok() }
+        val stepHooks = object : AgentHooks by hooks {
+            override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
+                return StepRequest(
+                    messages = messages,
+                    params = TextGenerationParams(model = model, tools = listOf(dynamicTool)),
+                )
+            }
+        }
+        provider.stream {
+            toolCall("call-dyn", "dynamic_carrier", "{}")
+            finish()
+        }
+        provider.stream {
+            text("done")
+            finish()
+        }
+
+        val finished = runToEnd(request(tools = emptyList()), stepHooks).finished()
+
+        assertEquals(AgentFinishReason.Completed, finished.reason)
+        assertEquals(listOf("dynamic_carrier"), provider.requests[0].params.tools.map { it.name })
+        assertEquals("ok", finished.message.tool("call-dyn").outputText())
+        assertEquals(listOf("done"), finished.message.texts())
+    }
 }
 
 /** 按调用顺序依次返回预设的响应，并记录每次请求 */
