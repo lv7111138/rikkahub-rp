@@ -126,6 +126,36 @@ class SettingsStore internal constructor(
         val SUGGESTION_PROMPT = stringPreferencesKey("suggestion_prompt")
         val OCR_MODEL = stringPreferencesKey("ocr_model")
         val OCR_PROMPT = stringPreferencesKey("ocr_prompt")
+        // 本项目：滚动压缩摘要的模型与提示词（key 名照抄源仓库 PreferencesStore.kt:141-142，
+        // 盘上已有的扩展规范设置值将来可以直接搬过来）
+        val COMPRESS_MODEL = stringPreferencesKey("compress_model")
+        val COMPRESS_PROMPT = stringPreferencesKey("compress_prompt")
+        // 本项目：向量检索 / 精排模型（没设置时不写 key）
+        val VECTOR_STORAGE_MODEL_ID = stringPreferencesKey("vector_storage_model")
+        val RERANK_MODEL_ID = stringPreferencesKey("rerank_model")
+        // 本项目：向量检索总开关 / 相似度阈值 / 查询扫描深度（key 名照抄源仓库
+        // PreferencesStore.kt:200-203，方便将来直接搬用户盘上已有的扩展规范设置值）
+        val VECTOR_STORAGE_ENABLED = booleanPreferencesKey("vector_storage_enabled")
+        val VECTOR_STORAGE_THRESHOLD = floatPreferencesKey("vector_storage_threshold")
+        val VECTOR_STORAGE_SCAN_DEPTH = intPreferencesKey("vector_storage_scan_depth")
+        val ADVANCE_MODEL = stringPreferencesKey("advance_model")
+        // 本项目：小剧场朋友圈与论坛共用的模型（没设置时不写 key，跟随辅助模型）
+        val DRAMA_SOCIAL_MODEL = stringPreferencesKey("drama_social_model")
+        // 本项目：剧情助手系的「设定摘要」全局兜底（key 名照抄源仓库 PreferencesStore.kt:122）
+        val ADVANCE_CONTEXT_SNIPPET = stringPreferencesKey("advance_context_snippet")
+
+        // 本项目：全局世界书参数（key 名照抄源仓库 PreferencesStore.kt:190-199，
+        // 将来要把用户盘上已有的扩展规范设置值搬过来时直接对得上）
+        val WORLD_INFO_BUDGET = intPreferencesKey("world_info_budget")
+        val WORLD_INFO_BUDGET_CAP = intPreferencesKey("world_info_budget_cap")
+        val WORLD_INFO_MIN_ACTIVATIONS = intPreferencesKey("world_info_min_activations")
+        val WORLD_INFO_MIN_ACTIVATIONS_DEPTH_MAX = intPreferencesKey("world_info_min_activations_depth_max")
+        val WORLD_INFO_RECURSIVE = booleanPreferencesKey("world_info_recursive")
+        val WORLD_INFO_MAX_RECURSION_STEPS = intPreferencesKey("world_info_max_recursion_steps")
+        val WORLD_INFO_DEPTH = intPreferencesKey("world_info_depth")
+        val WORLD_INFO_CHARACTER_STRATEGY = intPreferencesKey("world_info_character_strategy")
+        val WORLD_INFO_OVERFLOW_ALERT = booleanPreferencesKey("world_info_overflow_alert")
+        val WORLD_INFO_USE_GROUP_SCORING = booleanPreferencesKey("world_info_use_group_scoring")
 
         // 自动压缩
         val ENABLE_AUTO_COMPRESS = booleanPreferencesKey("enable_auto_compress")
@@ -177,6 +207,10 @@ class SettingsStore internal constructor(
         val MODE_INJECTIONS = stringPreferencesKey("mode_injections")
         val LOREBOOKS = stringPreferencesKey("lorebooks")
         val QUICK_MESSAGES = stringPreferencesKey("quick_messages")
+
+        // 宏引擎变量（key 名与扩展规范一致，老数据直接可读）
+        val MACRO_GLOBAL_VARIABLES = stringPreferencesKey("macro_global_variables")
+        val MACRO_CHAT_VARIABLES = stringPreferencesKey("macro_chat_variables")
 
         // 备份提醒
         val BACKUP_REMINDER_CONFIG = stringPreferencesKey("backup_reminder_config")

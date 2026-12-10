@@ -12,6 +12,15 @@ import me.rerere.rikkahub.data.db.migrations.Migration_15_16
 import me.rerere.rikkahub.data.db.migrations.Migration_27_28
 import me.rerere.rikkahub.data.db.migrations.Migration_30_31
 import me.rerere.rikkahub.data.db.migrations.Migration_32_33
+import me.rerere.rikkahub.data.db.migrations.Migration_33_34
+import me.rerere.rikkahub.data.db.migrations.Migration_34_35
+import me.rerere.rikkahub.data.db.migrations.Migration_35_36
+import me.rerere.rikkahub.data.db.migrations.Migration_36_37
+import me.rerere.rikkahub.data.db.migrations.Migration_37_38
+import me.rerere.rikkahub.data.db.migrations.Migration_38_39
+import me.rerere.rikkahub.data.db.migrations.Migration_39_40
+import me.rerere.rikkahub.data.db.migrations.Migration_40_41
+import me.rerere.rikkahub.data.db.migrations.Migration_41_42
 import me.rerere.rikkahub.data.db.migrations.Migration_6_7
 import java.io.File
 
@@ -28,7 +37,25 @@ internal object AppDatabaseFactory {
                 Migration_15_16,
                 Migration_27_28,
                 Migration_30_31,
+                // 本项目：滚动压缩摘要列（v33）
                 Migration_32_33,
+                // 本项目：向量召回分块表（v34）
+                Migration_33_34,
+                // 本项目：拍列表列（v35）
+                Migration_34_35,
+                // 本项目：参谋会话历史列（v36）
+                Migration_35_36,
+                // 本项目：小剧场留档表（v37）
+                Migration_36_37,
+                // 本项目：滚动压缩原文碎片表（v38）
+                Migration_37_38,
+                Migration_38_39,
+                // 本项目：剧情助手 / 工坊历史列（v40）
+                Migration_39_40,
+                // 本项目：合入上游 message_node 复合索引 + workspaces.storage_mounts（v41）
+                Migration_40_41,
+                // 本项目：故事大纲与大纲参谋历史列（v42）
+                Migration_41_42,
             )
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onOpen(db: SupportSQLiteDatabase) {

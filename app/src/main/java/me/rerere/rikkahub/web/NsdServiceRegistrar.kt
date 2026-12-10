@@ -37,18 +37,19 @@ class NsdServiceRegistrar(
         }
 
         try {
+            // 本项目：先确认本地 Wi-Fi IP 可用再申请 MulticastLock，避免无 IP 时提前 return 导致锁泄漏
+            val address = getLocalIpAddress()
+            if (address == null) {
+                Log.e(TAG, "Failed to get local IP address")
+                return@withContext
+            }
+
             // Acquire multicast lock for mDNS
             val wifiManager = context.applicationContext
                 .getSystemService(Context.WIFI_SERVICE) as? WifiManager
             multicastLock = wifiManager?.createMulticastLock("jmdns-lock")?.apply {
                 setReferenceCounted(true)
                 acquire()
-            }
-
-            val address = getLocalIpAddress()
-            if (address == null) {
-                Log.e(TAG, "Failed to get local IP address")
-                return@withContext
             }
 
             Log.i(TAG, "Creating JmDNS with hostname=$serviceName, address=$address")

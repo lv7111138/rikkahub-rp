@@ -112,7 +112,8 @@ private fun rememberReasoningState(reasoning: UIMessagePart.Reasoning): Pair<Rea
         if (loading) {
             while (isActive) {
                 state.duration = (reasoning.finishedAt ?: Clock.System.now()) - reasoning.createdAt
-                delay(50)
+                // 本项目：界面按 0.1s 精度展示，放宽计时刷新间隔以降低流式思考时的重组频率
+                delay(150)
             }
         }
     }
@@ -171,13 +172,17 @@ private fun ReasoningContent(
                 }
             }
     ) {
+        // 本项目：缓存思考正文正则替换结果，避免计时器刷新时反复执行正则
+        val renderedReasoning = remember(reasoning.reasoning, assistant?.regexes) {
+            reasoning.reasoning.replaceRegexes(
+                assistant = assistant,
+                scope = AssistantAffectScope.ASSISTANT,
+                visual = true,
+            )
+        }
         val reasoningContent = @Composable {
             MarkdownBlock(
-                content = reasoning.reasoning.replaceRegexes(
-                    assistant = assistant,
-                    scope = AssistantAffectScope.ASSISTANT,
-                    visual = true,
-                ),
+                content = renderedReasoning,
                 style = reasoningTextStyle,
                 streaming = loading,
                 modifier = Modifier.fillMaxSize(),
@@ -199,7 +204,10 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
     collapsedAdaptiveWidth: Boolean = false,
 ) {
     val (state, loading) = rememberReasoningState(reasoning)
-    val thinkingTitle = reasoning.reasoning.extractThinkingTitle()
+    // 本项目：仅思考进行中才提取标题并缓存结果，避免历史消息与计时刷新重复扫描
+    val thinkingTitle = remember(reasoning.reasoning, loading) {
+        if (loading) reasoning.reasoning.extractThinkingTitle() else null
+    }
     val showThinkingTitle = loading && thinkingTitle != null
     val chatFontFamily = LocalTextStyle.current.fontFamily
 

@@ -6,6 +6,10 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import me.rerere.hugeicons.stroke.ArrowRight01
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -46,26 +50,26 @@ internal fun ChatSuggestionsRow(
     conversation: Conversation,
     onClickSuggestion: (String) -> Unit
 ) {
-    LazyRow(
+    // 单列竖排：每个选项独占一行、整行可点，不用横向滑动去找后面的选项。
+    // 选项内容是「你现在可以做的事」，通常二十来字，横排 chip 会被截断还得滑。
+    // （照扩展规范 ChatList.kt 里 private fun ChatSuggestionsRow 的实现）
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        items(conversation.chatSuggestions) { suggestion ->
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .clickable {
-                        onClickSuggestion(suggestion)
-                    }
-                    .background(MaterialTheme.colorScheme.surfaceColorAtElevation(2.dp))
-                    .padding(vertical = 4.dp, horizontal = 8.dp),
+        conversation.chatSuggestions.take(6).forEach { suggestion ->
+            Surface(
+                onClick = { onClickSuggestion(suggestion) },
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceColorAtElevation(2.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
                     text = suggestion,
-                    style = MaterialTheme.typography.bodySmall
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 )
             }
         }

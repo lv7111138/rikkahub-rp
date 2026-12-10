@@ -8,10 +8,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
-import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.macros.MacroRenderer
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
-import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.model.Assistant
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.get
@@ -22,9 +22,12 @@ import java.time.temporal.Temporal
 import java.util.Locale
 import java.util.TimeZone
 
+// context/settingsStore 允许为 null：仅供纯 JVM 单元测试构造（真实管线始终传入非空值）
+// settings 是调用方带进来的快照：settingsStore 未就绪（读盘前是 Settings.dummy()）时兜底取值
 data class PlaceholderCtx(
-    val context: Context,
-    val settingsStore: SettingsStore,
+    val context: Context? = null,
+    val settingsStore: SettingsStore? = null,
+    val settings: Settings = Settings(),
     val model: Model,
     val assistant: Assistant,
 )
@@ -87,11 +90,11 @@ object DefaultPlaceholderProvider : PlaceholderProvider {
         }
 
         placeholder("battery_level", { Text(stringResource(R.string.placeholder_battery_level)) }) {
-            it.context.batteryLevel().toString()
+            (it.context?.batteryLevel() ?: 0).toString()
         }
 
         placeholder("nickname", { Text(stringResource(R.string.placeholder_nickname)) }) {
-            it.settingsStore.settingsFlow.value.displaySetting.userNickname.ifBlank { "user" }
+            it.userNickname()
         }
 
         placeholder("char", { Text(stringResource(R.string.placeholder_char)) }) {
@@ -99,7 +102,7 @@ object DefaultPlaceholderProvider : PlaceholderProvider {
         }
 
         placeholder("user", { Text(stringResource(R.string.placeholder_user)) }) {
-            it.settingsStore.settingsFlow.value.displaySetting.userNickname.ifBlank { "user" }
+            it.userNickname()
         }
     }
 
@@ -112,51 +115,34 @@ object DefaultPlaceholderProvider : PlaceholderProvider {
         val batteryManager = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         return batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
     }
+
+    /**
+     * `{{user}}` / `{{nickname}}` 的取值。
+     *
+     * 优先实时 flow（加载完成后是最新值）；读盘前 flow 里是 `Settings.dummy()`，
+     * 此时让位给调用方带进来的快照，避免把兜底 "user" 写进消息文本。
+     */
+    private fun PlaceholderCtx.userNickname(): String =
+        liveSettings().displaySetting.userNickname.ifBlank { "user" }
+
+    private fun PlaceholderCtx.liveSettings(): Settings =
+        settingsStore?.settingsFlow?.value?.takeIf { !it.init } ?: settings
 }
 
 object PlaceholderTransformer : InputMessageTransformer, KoinComponent {
-    private val defaultProvider = DefaultPlaceholderProvider
-
+    /**
+     * 接线点：**宏引擎 + 上游占位符一次替换**。
+     *
+     * 调用顺序以源仓库为准——不是「先占位符、再宏」两段式，而是 `MacroEngine.substitute` 内部
+     * 先做旧单花括号占位符（`{cur_date}`/`{char}`）的单遍预替换、再解析双花括号宏
+     * （`{{char}}`/`{{user}}` 在宏表里同遍取值）。所以这里只转调一次，
+     * 逻辑与目录都在 `data/ai/macros/`（上游同步时本文件只留这一行调用）。
+     */
     override suspend fun transform(
         ctx: TransformerContext,
         messages: List<UIMessage>,
     ): List<UIMessage> {
         val settingsStore = get<SettingsStore>()
-        return messages.map {
-            it.copy(
-                parts = it.parts.map { part ->
-                    if (part is UIMessagePart.Text) {
-                        part.copy(
-                            text = replacePlaceholders(text = part.text, ctx = ctx, settingsStore = settingsStore)
-                        )
-                    } else {
-                        part
-                    }
-                }
-            )
-        }
-    }
-
-    private fun replacePlaceholders(
-        text: String,
-        ctx: TransformerContext,
-        settingsStore: SettingsStore
-    ): String {
-        var result = text
-
-        val ctx = PlaceholderCtx(
-            context = ctx.context,
-            settingsStore = settingsStore,
-            model = ctx.model,
-            assistant = ctx.assistant
-        )
-        defaultProvider.placeholders.forEach { (key, placeholderInfo) ->
-            val value = placeholderInfo.resolver(ctx)
-            result = result
-                .replace(oldValue = "{{$key}}", newValue = value, ignoreCase = true)
-                .replace(oldValue = "{$key}", newValue = value, ignoreCase = true)
-        }
-
-        return result
+        return MacroRenderer.transform(ctx = ctx, messages = messages, settingsStore = settingsStore)
     }
 }

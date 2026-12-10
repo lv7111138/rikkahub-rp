@@ -57,12 +57,14 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ImageToVideo
 import me.rerere.hugeicons.stroke.ChartColumn
+import me.rerere.hugeicons.stroke.Code
+import me.rerere.hugeicons.stroke.Connect
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.FolderAdd
 import me.rerere.hugeicons.stroke.Image02
-import me.rerere.hugeicons.stroke.ImageToVideo
 import me.rerere.hugeicons.stroke.InLove
 import me.rerere.hugeicons.stroke.LanguageCircle
 import me.rerere.hugeicons.stroke.LookTop
@@ -76,6 +78,7 @@ import me.rerere.hugeicons.stroke.TransactionHistory
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.ai.PromptDebugCache
 import me.rerere.rikkahub.data.datastore.ConversationSortOrder
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
@@ -86,7 +89,6 @@ import me.rerere.rikkahub.ui.components.ai.AssistantPicker
 import me.rerere.rikkahub.ui.components.ui.BackupReminderCard
 import me.rerere.rikkahub.ui.components.ui.Greeting
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
-import me.rerere.rikkahub.ui.components.ui.UpdateCard
 import androidx.compose.ui.draw.clip
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.Navigator
@@ -98,6 +100,7 @@ import me.rerere.rikkahub.ui.modifier.onClick
 import me.rerere.rikkahub.utils.navigateToChatPage
 import me.rerere.rikkahub.utils.toDp
 import me.rerere.ui.components.Tooltip
+import me.rerere.ui.webview.WebViewContentCache
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
@@ -168,6 +171,9 @@ fun ChatDrawerContent(
     // Menu popup 状态
     var showMenuPopup by remember { mutableStateOf(false) }
 
+    // 上下文调试（查看发送的提示词 / 立即压缩上下文）：与扩展规范同位置——抽屉底部「菜单」下拉里
+    val chatDebugState = rememberChatDebugMenuState(current)
+
     val updateCheckDisabledUntil = settings.displaySetting.updateCheckDisabledUntilEpochMillis
     var updateChecksEnabled by remember(updateCheckDisabledUntil) {
         mutableStateOf(updateCheckDisabledUntil <= System.currentTimeMillis())
@@ -194,10 +200,6 @@ fun ChatDrawerContent(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (updateChecksEnabled && !BuildConfig.IS_PLAY_STORE) {
-                UpdateCard(vm)
-            }
-
             BackupReminderCard(
                 settings = settings,
                 onClick = { navController.navigate(Screen.Backup) },
@@ -358,7 +360,7 @@ fun ChatDrawerContent(
                     val updateJob = vm.updateSettings { it.copy(assistantId = assistant.id) }
                     scope.launch {
                         updateJob.join()
-                        val id = if (context.readBooleanPreference("create_new_conversation_on_start", true)) {
+                        val id = if (context.readBooleanPreference("create_new_conversation_on_start", false)) {
                             Uuid.random()
                         } else {
                             repo.getConversationsOfAssistant(assistant.id)
@@ -414,13 +416,29 @@ fun ChatDrawerContent(
                         expanded = showMenuPopup,
                         onDismissRequest = { showMenuPopup = false }
                     ) {
+                        // 查看这次发给 AI 的内容：请求前由 PromptDebugCache 缓存，这里只取 HTML 跳 WebView 全屏页
                         DropdownMenuItem(
-                            text = { Text(stringResource(R.string.chat_page_menu_image_generation)) },
-                            leadingIcon = { Icon(HugeIcons.Image02, null) },
+                            text = { Text(stringResource(R.string.chat_page_menu_prompt_viewer)) },
+                            leadingIcon = { Icon(HugeIcons.Code, null) },
                             onClick = {
                                 showMenuPopup = false
-                                navController.navigate(Screen.ImageGen)
+                                val html = PromptDebugCache.get(current.id)
+                                if (html == null) {
+                                    toaster.show(
+                                        context.getString(R.string.chat_page_menu_prompt_viewer_empty),
+                                        type = ToastType.Warning,
+                                    )
+                                } else {
+                                    val contentId = WebViewContentCache.store(context.cacheDir, html)
+                                    navController.navigate(Screen.WebView(contentId = contentId))
+                                }
                             }
+                        )
+
+                        // 上下文调试：压缩摘要 / 立即压缩上下文（与扩展规范同一位置）
+                        ChatDebugMenuItems(
+                            state = chatDebugState,
+                            onDismissMenu = { showMenuPopup = false },
                         )
                     }
                 }
@@ -461,6 +479,9 @@ fun ChatDrawerContent(
                     },
                 )
             }
+
+            // 本项目：上下文调试的弹层（查看发送的提示词 / 立即压缩上下文）
+            ChatDebugDialogs(conversation = current, state = chatDebugState)
         }
     }
 
@@ -749,7 +770,7 @@ private fun DrawerActions(navController: Navigator) {
             onTrailingClick = { navController.navigate(Screen.MessageSearch) },
         )
 
-        // 媒体创作入口
+        // 媒体创作入口（图片/视频创作，接替已弃用的「图像生成」）
         DrawerEntry(
             icon = HugeIcons.ImageToVideo,
             text = stringResource(R.string.media_creation_title),

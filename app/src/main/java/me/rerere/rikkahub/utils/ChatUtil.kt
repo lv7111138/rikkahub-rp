@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Log
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.ai.removeSceneTags
 import me.rerere.rikkahub.ui.context.Navigator
 import kotlin.uuid.Uuid
 
@@ -29,7 +30,8 @@ fun navigateToChatPage(
 }
 
 fun Context.copyMessageToClipboard(message: UIMessage) {
-    this.writeClipboardText(message.toText())
+    // 复制时剥离 <scene> 出场角色标记(与显示层剥离保持一致)
+    this.writeClipboardText(message.toText().removeSceneTags())
 }
 
 private val ALLOWED_MIME_TYPES = setOf(

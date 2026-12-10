@@ -54,6 +54,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,6 +90,8 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.asr.ASRStatus
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
+// 本项目：辅助模型快捷切换图标
+import me.rerere.hugeicons.stroke.AiEditing
 import me.rerere.hugeicons.stroke.ArrowUp02
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.ComputerTerminal01
@@ -114,6 +117,7 @@ import me.rerere.rikkahub.ui.context.LocalASRState
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.hooks.ChatInputState
+import me.rerere.rikkahub.ui.theme.ProvideTextFieldFocusScrollFix
 import me.rerere.rikkahub.utils.SoundEffectPlayer
 import org.koin.compose.koinInject
 import me.rerere.rikkahub.ui.pages.chat.VoicePhase
@@ -132,6 +136,8 @@ fun ChatInput(
     modifier: Modifier = Modifier,
     completionProviders: List<ChatCompletionProvider> = emptyList(),
     onUpdateChatModel: (Model) -> Unit,
+    // 本项目：聊天窗口快捷切换全局辅助模型（传 null 恢复跟随快速模型）
+    onUpdateAdvanceModel: ((Model?) -> Unit)? = null,
     onUpdateAssistant: (Assistant) -> Unit,
     onMoreClick: () -> Unit,
     onCancelClick: () -> Unit,
@@ -166,6 +172,12 @@ fun ChatInput(
         providers = settings.providers,
         type = ModelType.CHAT,
     )
+    // 本项目：辅助模型快捷选择器状态（绑定全局 Settings.advanceModelId）
+    val advanceModelListState = rememberModelListState(
+        modelId = settings.advanceModelId,
+        providers = settings.providers,
+        type = ModelType.CHAT,
+    )
 
     fun sendMessage() {
         focusManager.clearFocus(force = true)
@@ -180,7 +192,8 @@ fun ChatInput(
     }
 
     val asr = LocalASRState.current
-    val asrState by asr.state.collectAsState()
+    // 本项目：改用生命周期感知订阅，切后台自动停止收集
+    val asrState by asr.state.collectAsStateWithLifecycle()
     val hapticFeedback = LocalHapticFeedback.current
     val soundEffectPlayer: SoundEffectPlayer = koinInject()
     LaunchedEffect(Unit) {
@@ -295,7 +308,8 @@ fun ChatInput(
                                 modifier = Modifier
                                     .weight(1f, fill = false)
                                     .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 // Model Picker
                                 ModelSelectorButton(
@@ -313,6 +327,48 @@ fun ChatInput(
                                         },
                                         onlyIcon = true,
                                     )
+                                }
+
+                                // 本项目：辅助模型快捷切换按键（点击直接选模型，无需进模型设置）
+                                if (onUpdateAdvanceModel != null) {
+                                    val advanceModel = advanceModelListState.currentModel
+                                    val advanceLabel = if (advanceModel != null) {
+                                        "辅助·${advanceModel.displayName}"
+                                    } else {
+                                        "辅助·跟随快速"
+                                    }
+                                    Surface(
+                                        onClick = { advanceModelListState.open() },
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                        border = BorderStroke(
+                                            0.5.dp,
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                        ),
+                                        modifier = Modifier.padding(start = 2.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                                .widthIn(max = 148.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = HugeIcons.AiEditing,
+                                                contentDescription = stringResource(R.string.setting_model_page_advance_model),
+                                                modifier = Modifier.size(15.dp),
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            )
+                                            Text(
+                                                text = advanceLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
@@ -386,6 +442,16 @@ fun ChatInput(
         state = modelListState,
         onSelect = onUpdateChatModel,
     )
+    // 本项目：辅助模型快捷选择弹层（支持一键恢复跟随快速模型）
+    if (onUpdateAdvanceModel != null) {
+        ModelListSheet(
+            state = advanceModelListState,
+            title = stringResource(R.string.setting_model_page_advance_model),
+            clearLabel = stringResource(R.string.setting_model_page_advance_model_follow_fast),
+            onClear = { onUpdateAdvanceModel(null) },
+            onSelect = { onUpdateAdvanceModel(it) },
+        )
+    }
 }
 
 @Composable
@@ -832,53 +898,56 @@ private fun FullScreenEditor(
             usePlatformDefaultWidth = false, decorFitsSystemWindows = false
         ),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .safeDrawingPadding()
-                .imePadding(),
-            verticalArrangement = Arrangement.Bottom
-        ) {
-            Surface(
+        // 本项目：Dialog 独立窗口收不到主题根部的触摸事件，需在此重新挂接防跳顶监听
+        ProvideTextFieldFocusScrollFix {
+            Column(
                 modifier = Modifier
-                    .widthIn(max = 800.dp)
-                    .fillMaxHeight(0.9f),
-                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+                    .fillMaxSize()
+                    .safeDrawingPadding()
+                    .imePadding(),
+                verticalArrangement = Arrangement.Bottom
             ) {
-                Column(
+                Surface(
                     modifier = Modifier
-                        .padding(8.dp)
-                        .fillMaxSize(),
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .widthIn(max = 800.dp)
+                        .fillMaxHeight(0.9f),
+                    shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
                 ) {
-                    Row {
-                        TextButton(
-                            onClick = {
-                                onDone()
-                            }) {
-                            Text(stringResource(R.string.chat_page_save))
-                        }
-                    }
-                    TextField(
-                        state = textState,
+                    Column(
                         modifier = Modifier
-                            .padding(bottom = 2.dp)
+                            .padding(8.dp)
                             .fillMaxSize(),
-                        shape = RoundedCornerShape(32.dp),
-                        placeholder = {
-                            Text(placeholder)
-                        },
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Sentences,
-                        ),
-                        colors = TextFieldDefaults.colors().copy(
-                            unfocusedIndicatorColor = Color.Transparent,
-                            focusedIndicatorColor = Color.Transparent,
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                        ),
-                    )
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row {
+                            TextButton(
+                                onClick = {
+                                    onDone()
+                                }) {
+                                Text(stringResource(R.string.chat_page_save))
+                            }
+                        }
+                        TextField(
+                            state = textState,
+                            modifier = Modifier
+                                .padding(bottom = 2.dp)
+                                .fillMaxSize(),
+                            shape = RoundedCornerShape(32.dp),
+                            placeholder = {
+                                Text(placeholder)
+                            },
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Sentences,
+                            ),
+                            colors = TextFieldDefaults.colors().copy(
+                                unfocusedIndicatorColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                            ),
+                        )
+                    }
                 }
             }
         }

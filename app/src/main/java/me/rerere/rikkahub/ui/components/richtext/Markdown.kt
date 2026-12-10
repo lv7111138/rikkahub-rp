@@ -3,8 +3,8 @@ package me.rerere.rikkahub.ui.components.richtext
 import android.content.ClipData
 import android.graphics.Canvas
 import android.graphics.Paint
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -141,6 +141,8 @@ fun MarkdownBlock(
     modifier: Modifier = Modifier,
     style: TextStyle = LocalTextStyle.current,
     streaming: Boolean = false,
+    // 本项目：剧情助手对话窗口允许跳过空白代码块，避免末尾孤立围栏渲染出空白 plaintext 块
+    skipEmptyCodeBlocks: Boolean = false,
     onClickCitation: (String) -> Unit = {}
 ) {
     val enableLatexRendering = LocalSettings.current.displaySetting.enableLatexRendering
@@ -162,9 +164,11 @@ fun MarkdownBlock(
     }
 
     val currentOnClickCitation by rememberUpdatedState(onClickCitation)
-    val components = remember(enableLatexRendering) {
+    val components = remember(enableLatexRendering, skipEmptyCodeBlocks) {
         MarkdownComponents(
             codeBlock = { block ->
+                // 本项目：开启 skipEmptyCodeBlocks 时不渲染空白代码块
+                if (skipEmptyCodeBlocks && block.code.isBlank()) return@MarkdownComponents
                 HighlightCodeBlock(
                     code = block.code,
                     language = block.language ?: "plaintext",
@@ -205,7 +209,8 @@ fun MarkdownBlock(
         )
     }
 
-    MaterialMarkdown(
+    // custom: 文本着色（引号对白/括号旁白/斜体心理）在 ColorizedMarkdown 里按解析树补色，关掉时它直接走 MaterialMarkdown
+    ColorizedMarkdown(
         content = content,
         modifier = modifier.padding(horizontal = 4.dp),
         style = style,
@@ -344,20 +349,19 @@ private fun TableCard(table: MarkdownBlock.Table) {
     // HTML 写出的表格没有 Markdown 源码，复制时退回到 CSV
     val tableText = table.source ?: tableCsv
 
-    val createDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/csv")
-    ) { uri ->
-        uri?.let {
-            scope.launch {
-                try {
-                    context.contentResolver.openOutputStream(it)?.use { outputStream ->
-                        outputStream.write(tableCsv.toByteArray())
-                    }
-                } catch (e: Exception) {
-                    e.printStackTrace()
+    // 本项目：按需注册表格保存器，避免滚动经过表格时反复操作 ActivityResultRegistry
+    var pendingSaveFileName by remember { mutableStateOf<String?>(null) }
+    pendingSaveFileName?.let { fileName ->
+        OnDemandCreateDocumentEffect(
+            mimeType = "text/csv",
+            fileName = fileName,
+            onWrite = { uri ->
+                context.contentResolver.openOutputStream(uri)?.use { outputStream ->
+                    outputStream.write(tableCsv.toByteArray())
                 }
-            }
-        }
+            },
+            onFinished = { pendingSaveFileName = null },
+        )
     }
 
     Column(
@@ -410,11 +414,9 @@ private fun TableCard(table: MarkdownBlock.Table) {
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
                         .onClick {
-                            createDocumentLauncher.launch(
-                                "table_${
-                                    Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
-                                }.csv"
-                            )
+                            pendingSaveFileName = "table_${
+                                Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
+                            }.csv"
                         }
                         .padding(4.dp)
                         .size(iconSize)

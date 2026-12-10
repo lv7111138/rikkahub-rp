@@ -24,17 +24,29 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.limitContext
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
+import me.rerere.rikkahub.data.ai.context.RollingContextManager
+import me.rerere.rikkahub.data.ai.context.insertHistoryRecallAtDepth
+import me.rerere.rikkahub.data.ai.context.appendRollingContextSummary
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
+import me.rerere.rikkahub.data.ai.transformers.AutoRewritePreTransformer
 import me.rerere.rikkahub.data.ai.transformers.Base64ImageToLocalFileTransformer
+import me.rerere.rikkahub.data.ai.transformers.BeatGuideTransformer
 import me.rerere.rikkahub.data.ai.transformers.DocumentAsPromptTransformer
+import me.rerere.rikkahub.data.ai.transformers.GameContentTransformer
+import me.rerere.rikkahub.data.ai.transformers.InlineOptionsInstructionTransformer
+import me.rerere.rikkahub.data.ai.transformers.InlineOptionsOutputTransformer
+import me.rerere.rikkahub.data.ai.transformers.KunlunOutputSanitizerTransformer
 import me.rerere.rikkahub.data.ai.transformers.InputMessageTransformer
 import me.rerere.rikkahub.data.ai.transformers.OcrTransformer
 import me.rerere.rikkahub.data.ai.transformers.OutputMessageTransformer
 import me.rerere.rikkahub.data.ai.transformers.PlaceholderTransformer
 import me.rerere.rikkahub.data.ai.transformers.PromptInjectionTransformer
 import me.rerere.rikkahub.data.ai.transformers.RegexOutputTransformer
+import me.rerere.rikkahub.data.ai.transformers.DegenerateTextBlockTransformer
+import me.rerere.rikkahub.data.ai.transformers.RegexPromptOnlyTransformer
 import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
 import me.rerere.rikkahub.data.ai.transformers.ThinkTagTransformer
+import me.rerere.rikkahub.data.ai.transformers.ThreeStageThinkingOutputTransformer
 import me.rerere.rikkahub.data.ai.transformers.TimeReminderTransformer
 import me.rerere.rikkahub.data.ai.transformers.WorkspaceReminderTransformer
 import me.rerere.rikkahub.data.ai.transformers.onGenerationFinish
@@ -48,6 +60,7 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.getChatModelOf
+import me.rerere.rikkahub.data.repository.BeatPlanRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.memoryId
@@ -72,7 +85,21 @@ class ChatTurnContext(
     val workspaceCwd: String?,
     val memories: List<MemoryFile>,
     val tools: List<Tool>,
-)
+) {
+    /** 本项目：手动二次生成时强制启用 `<pre>` 批评块折叠（即使助手自动二次生成开关关闭）。 */
+    fun withAutoRewritePreFold(): ChatTurnContext =
+        if (assistant.autoRewrite) this else ChatTurnContext(
+            settings = settings,
+            assistant = assistant.copy(autoRewrite = true),
+            model = model,
+            providerSetting = providerSetting,
+            conversationId = conversationId,
+            conversationSystemPrompt = conversationSystemPrompt,
+            workspaceCwd = workspaceCwd,
+            memories = memories,
+            tools = tools,
+        )
+}
 
 /** 把会话变成发给模型的请求：系统提示词、上下文裁剪、输入输出转换都在这里 */
 class ChatRequestFactory(
@@ -83,6 +110,10 @@ class ChatRequestFactory(
     private val memoryRepository: MemoryRepository,
     templateTransformer: TemplateTransformer,
     workspaceRepository: WorkspaceRepository,
+    // 本项目：按对话的滚动压缩上下文（摘要生成 / 注入 / 前缀裁剪）
+    private val rollingContext: RollingContextManager,
+    // 本项目：发请求前兜底从 beat_plan_store 预热 BeatPlanRegistry，避免冷启或竞态漏注入拍列表
+    private val beatPlanRepository: BeatPlanRepository? = null,
 ) {
     private val inputTransformers: List<InputMessageTransformer> = listOf(
         TimeReminderTransformer,
@@ -92,21 +123,54 @@ class ChatRequestFactory(
         OcrTransformer,
         templateTransformer,
         WorkspaceReminderTransformer(workspaceRepository),
+        // 本项目：拍列表引导（放在行动选项之前，避免压在消息末尾）
+        BeatGuideTransformer,
+        // 本项目：让正文模型顺带输出 <options>（省掉一次单独的建议调用）
+        InlineOptionsInstructionTransformer,
+        // 本项目：「只改发送」那一层正则（酒馆 promptOnly）。作用在请求副本上，不写回会话；
+        // 落库层只跑「两层都生效」的脚本（见 RegexOutputTransformer）
+        RegexPromptOnlyTransformer,
     )
 
     private val outputTransformers: List<OutputMessageTransformer> = listOf(
+        // 本项目：抗截断的正文还原必须排在最前面——先把伪工具参数还原为 Text，
+        // 后面的 InlineOptions / ThinkTag / RegexOutput 才能在流式与落库阶段直接处理真正的正文。
+        GameContentTransformer,
+        // 本项目：**协议块紧随还原后最先摘**。<options> 是这一层的机器协议，
+        // 必须在任何用户正则之前取走：正则里常见的 `</?[^>]+>` 会先把标签吃掉，
+        // 之后再找就永远找不到（表现为「模型明明输出了选项，却一条都不显示」）。
+        InlineOptionsOutputTransformer,
+        // 本项目：抗输入审回显清理（自动剥离正文开头的 [IDE_AST_TRACE] / Level N 标记）
+        KunlunOutputSanitizerTransformer,
         ThinkTagTransformer,
+        // 本项目：二次生成开头的 <pre>...</pre> 批评分析折叠进思维链区域
+        AutoRewritePreTransformer,
+        // 本项目：三段式思考输出清理（剥离 <thinking> 思考过程与 <Interleaving> 控制标签）
+        ThreeStageThinkingOutputTransformer,
         Base64ImageToLocalFileTransformer,
+        // 用户正则必须排在控制标签清理**之前**：
+        // 「剥离被标签包裹的内容」这类正则依赖标签本身还在（`<tag>…</tag>` 之间取内容），
+        // 先清标签会让它们只剥掉标签、内容留在正文里。
         RegexOutputTransformer,
+        // 本项目：最后丢掉「只剩标点/空白」的文本块（不动任何标签，标签由用户正则处理）
+        DegenerateTextBlockTransformer,
     )
 
     /** 解析本轮的助手、模型、记忆和工具；MCP 服务名不合法时抛出 InvalidMcpServerNamesException */
-    suspend fun createContext(settings: Settings, conversation: Conversation): ChatTurnContext {
+    suspend fun createContext(
+        settings: Settings,
+        conversation: Conversation,
+        // 本项目：二次生成初稿阶段可临时指定草稿模型，第二轮仍用会话当前模型
+        modelOverride: Pair<Model, ProviderSetting>? = null,
+    ): ChatTurnContext {
         // 模型、思考级别、搜索、工具等以会话上固定的配置为准
         val assistant = settings.getAssistantOf(conversation)
-        val model = settings.getChatModelOf(conversation)
+        val model = modelOverride?.first
+            ?: settings.getChatModelOf(conversation)
             ?: throw IllegalStateException("No chat model selected")
-        val provider = model.findProvider(settings.providers) ?: error("Provider not found")
+        val provider = modelOverride?.second
+            ?: model.findProvider(settings.providers)
+            ?: error("Provider not found")
         return ChatTurnContext(
             settings = settings,
             assistant = assistant,
@@ -149,10 +213,11 @@ class ChatRequestFactory(
             stream = turn.assistant.streamOutput,
             retry = turn.settings.retryPolicy(),
         )
+        // 本项目：载体包装移至 buildStep 末尾（滚动压缩、输入变换与召回之后），createAgent 保持原始消息以便计算摘要与裁剪
         val hooks = object : AgentHooks {
             override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
                 Log.i(TAG, "prepareStep: ${turn.model.id}")
-                return buildStep(turn, messages, processingStatus)
+                return buildStep(turn, messages, processingStatus, applyToolCarrier = true)
             }
 
             override suspend fun previewStep(message: UIMessage, newPartsFrom: Int) =
@@ -160,11 +225,24 @@ class ChatRequestFactory(
                     it.visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                 }
 
+            // 落库这一份的层叠是刻意的：
+            // - transforms 里只放「要写进会话」的转换（正则的落库层、剥 <options> / <so_seq> 的写 store 段）；
+            // - visualTransforms 是**显示层**（流式气泡里看到的样子），它的结果同样会被落库，
+            //   所以任何「只改显示」的东西都不能写在这里；
+            // - 「只改发送」的那一层在 buildStep 的输入链上，对请求副本生效，不经过这里。
+            // conversationId 也传进 transforms：协议块（<options>）要按会话写进 store，没有 id 就写不进去。
             override suspend fun finishStep(message: UIMessage, newPartsFrom: Int) =
                 message.transformNewParts(newPartsFrom) {
-                    it.transforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
+                    it.transforms(
+                        outputTransformers,
+                        context,
+                        turn.model,
+                        turn.assistant,
+                        turn.settings,
+                        conversationId = turn.conversationId.toString(),
+                    )
                         .visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
-                        .onGenerationFinish(outputTransformers, context, turn.model, turn.assistant, turn.settings)
+                        .onGenerationFinish(outputTransformers, context, turn.model, turn.assistant, turn.settings, conversationId = turn.conversationId.toString())
                 }
 
             override suspend fun pendingParts() = takePendingParts()
@@ -202,7 +280,7 @@ class ChatRequestFactory(
         messages: List<UIMessage>,
         compressPrompt: String,
     ): String {
-        val (requestMessages, params) = buildStep(turn, messages)
+        val (requestMessages, params) = buildStep(turn, messages, applyToolCarrier = false)
         // 压缩指令不经过输入转换器，模板转换器会把其中的花括号当成模板语法
         val result = withRetry(
             policy = turn.settings.retryPolicy(),
@@ -224,13 +302,24 @@ class ChatRequestFactory(
     }
 
     /** 一步请求实际发出的消息和参数；正常对话和压缩共用，二者的请求前缀必须一致才能命中提示词缓存 */
-    private suspend fun buildStep(
+    internal suspend fun buildStep(
         turn: ChatTurnContext,
         messages: List<UIMessage>,
         processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
+        applyToolCarrier: Boolean = true,
     ): StepRequest {
         val assistant = turn.assistant
-        val requestMessages = buildList {
+        val kunlunEnabled = applyToolCarrier && KunlunBypass.isEnabled(assistant)
+        // 本项目：确保当前对话的拍列表已从 beat_plan_store 载入 BeatPlanRegistry，防止冷启/重生成漏注入
+        if (BeatPlanRegistry.get(turn.conversationId.toString()) == null) {
+            beatPlanRepository?.beatPlan(turn.conversationId)
+        }
+        // 本项目：滚动压缩。摘要覆盖的前缀不再发送（省 token），摘要块拼到第一条 system 尾部
+        val rolling = rollingContext.prepare(turn, messages)
+        val effectiveMessages = (rolling?.dropCount ?: 0).let { dropped ->
+            if (dropped > 0) messages.drop(dropped) else messages
+        }
+        val baseSystemMessage = run {
             val system = buildString {
                 val effectiveSystemPrompt =
                     if (assistant.allowConversationSystemPrompt && !turn.conversationSystemPrompt.isNullOrBlank()) {
@@ -252,20 +341,51 @@ class ChatRequestFactory(
                     appendLine()
                     append(tool.systemPrompt(turn.model, messages))
                 }
+                // custom: 角色立绘背景 — 要求模型标记出场角色（见 data/ai/SceneTags.kt）
+                if (assistant.useCharacterBackground) {
+                    appendLine()
+                    append(buildSceneTagInstruction(assistant.backgroundArtConfig))
+                }
+                // 本项目：三段式思考 — 在系统提示词尾部注入三段交替写作流程与格式
+                ThreeStageThinking.appendIfEnabled(this, assistant)
             }
             if (system.isNotBlank()) {
-                add(UIMessage.system(prompt = system).copy(isSynthetic = true))
+                UIMessage.system(prompt = system).copy(isSynthetic = true)
+            } else {
+                null
             }
-            addAll(messages.limitContext(assistant.contextMessageLimit).withContinuationHint())
+        }
+        val requestMessages = buildList {
+            if (baseSystemMessage != null) {
+                add(baseSystemMessage)
+            }
+            addAll(effectiveMessages.limitContext(assistant.contextMessageLimit).withContinuationHint())
         }.transforms(
-            transformers = inputTransformers,
+            // 本项目：开启昆仑载体时，行动选项留在载体包装后的外层「继续。」末尾注入
+            transformers = if (kunlunEnabled) {
+                inputTransformers.filterNot { it === InlineOptionsInstructionTransformer }
+            } else {
+                inputTransformers
+            },
             context = context,
             model = turn.model,
             assistant = assistant,
             settings = turn.settings,
             processingStatus = processingStatus,
             workspaceCwd = turn.workspaceCwd,
+            // 本项目：拍列表的注入侧（BeatGuide）只拿得到 conversationId，
+            // 不传就是 null，两个变换器会直接 return —— 拍指令与 <so_seq> 协议都发不出去，
+            // 落拍感应自然永远收不到汇报。顺手也让世界书的 sticky/cooldown、宏的会话变量按对话隔离。
+            conversationId = turn.conversationId.toString(),
+            kunlunCarrierApplied = kunlunEnabled,
+            baseSystemMessageId = baseSystemMessage?.id,
         ).expandNotices()
+            // 本项目：滚动压缩摘要。**并进第一条 system 的尾部**（扩展规范口径）——独立中段 system 块会让
+            // 网关缓存恒卡在两态，丢到最后一条用户消息又会让模型把摘要当新发言复读；只有并进
+            // systemInstruction 所在的首块前缀，压缩后缓存才回到正常命中，而且这块只在压缩时变一次。
+            .appendRollingContextSummary(rolling?.injectionBlock)
+            // 召回块按扩展规范世界书 @D=4 深度插在倒数第 4 条消息之前（开启昆仑时会随载体一起封入 <content> 同位置）
+            .insertHistoryRecallAtDepth(rolling?.recalledBlock)
         val params = TextGenerationParams(
             model = turn.model,
             temperature = assistant.temperature,
@@ -283,7 +403,24 @@ class ChatRequestFactory(
             },
             sessionId = turn.conversationId.toString(),
         )
-        return StepRequest(requestMessages, params)
+        // 本项目：先过输入转义、昆仑载体包装、反路由护盾与能力位补丁，再写入「查看发送的提示词」缓存，
+        // 这样调试页能看到最终发给模型的真实 messages（含摘要与反路由噪声）和真实 tools（含载体工具）。
+        val sealedStep = StepRequest(requestMessages, params).withCustomGenerationHooks(
+            turn = turn,
+            context = context,
+            applyToolCarrier = applyToolCarrier,
+            baseSystemMessageId = baseSystemMessage?.id,
+            preserveFirstSystemFallback = false,
+        )
+        val finalTools = sealedStep.params.tools
+        PromptDebugCache.store(
+            conversationId = turn.conversationId,
+            messages = sealedStep.messages,
+            toolNames = finalTools.map { it.name },
+            // 带上描述：整段工作区内容都在工具描述里，不带就等于没发过（schema 槽位沿用源仓库的空值）
+            toolSigs = finalTools.map { tool -> "${tool.name}\u0000${tool.description}\u0000" },
+        )
+        return sealedStep
     }
 }
 

@@ -2,9 +2,13 @@ package me.rerere.rikkahub.data.datastore
 
 /** 读盘后和每次修改后都要过一遍，保证内存里的设置始终是规整的。 */
 internal fun Settings.normalized(): Settings =
-    withBuiltInDefaults().withoutInvalidReferences().withValuesInRange()
+    copy(
+        // 本项目：盘里若还是上游那句英文默认提示词，升级成「类型池」版本
+        suggestionPrompt = me.rerere.rikkahub.data.ai.prompts.upgradeLegacySuggestionPrompt(suggestionPrompt),
+        // 本项目：盘里若还是未手改过的旧内置压缩提示词，升级为「超限简写早期事件而非删除」版本
+        compressPrompt = me.rerere.rikkahub.data.ai.prompts.upgradeLegacyCompressPrompt(compressPrompt),
+    ).let { it.withBuiltInDefaults().withoutInvalidReferences().withValuesInRange() }
 
-// 补齐缺失的内置提供商/助手/TTS，内置提供商和推荐提供商的描述信息始终以代码里的为准
 internal fun Settings.withBuiltInDefaults(): Settings {
     var providers = this.providers.ifEmpty { DEFAULT_PROVIDERS }.toMutableList()
     DEFAULT_PROVIDERS.forEach { defaultProvider ->

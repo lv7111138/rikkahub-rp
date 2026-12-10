@@ -1,10 +1,15 @@
 package me.rerere.rikkahub.ui.pages.chat
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.clickable
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
@@ -86,6 +91,8 @@ import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.service.SessionActivity
 import me.rerere.rikkahub.ui.components.ai.BackgroundTasksSheet
 import me.rerere.rikkahub.ui.components.ai.ChatAttachmentPickerActions
+// 本项目：小手机入口图标
+import me.rerere.hugeicons.stroke.AiPhone01
 import me.rerere.rikkahub.ui.components.ai.ChatInput
 import me.rerere.rikkahub.ui.components.ai.ChatTopBarCapsule
 import me.rerere.rikkahub.ui.components.ai.FilesPicker
@@ -170,7 +177,9 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
         vm.applyIncomingContent(files, text?.base64Decode())
     }
 
-    val chatListState = rememberLazyListState()
+    // 本项目：停在底部或向上回翻历史时提前预取上方 2 条（矮用户气泡 + 带状态栏代码块的上一条 AI 回复），消除首次上滑顿挫
+    val chatPrefetchStrategy = remember { me.rerere.rikkahub.ui.components.message.ChatBottomPrefetchStrategy() }
+    val chatListState = rememberLazyListState(prefetchStrategy = chatPrefetchStrategy)
     LaunchedEffect(nodeId, conversation.messageNodes.size) {
         if (!vm.chatListInitialized && conversation.messageNodes.isNotEmpty()) {
             if (nodeId != null) {
@@ -281,8 +290,39 @@ private fun ChatPageContent(
     val sessionActivity by vm.sessionActivity.collectAsStateWithLifecycle()
 
     var previewMode by rememberSaveable { mutableStateOf(false) }
+
+    // 本项目：沉浸模式——只在「按出场角色切背景」开启时，点助手气泡进入；点任意处/返回键退出
+    var immersiveChrome by rememberSaveable { mutableStateOf(false) }
+    // 点气泡时把文字选中一起清掉（BetterText 的选择状态在容器内部，只能靠重建容器取消）
+    var textSelectionEpoch by remember { mutableStateOf(0) }
+    BackHandler(enabled = immersiveChrome) { immersiveChrome = false }
     val selectionState = rememberChatSelectionState()
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    // 本项目：剧情助手面板 + 选段校正弹层
+    var showOracleSheet by remember { mutableStateOf(false) }
+    // 本项目：节拍列表、故事大纲与参谋各自一个弹层（不再挤在剧情助手的标签页里）
+    var showBeatPlanSheet by remember { mutableStateOf(false) }
+    var showOutlineSheet by remember { mutableStateOf(false) }
+    var outlineReturnTo by remember { mutableStateOf("") }
+    var showAdvisor by remember { mutableStateOf(false) }
+    var showSelectionFix by remember { mutableStateOf(false) }
+    var manualRewriteTargetId by remember { mutableStateOf<Uuid?>(null) }
+    // 本项目：把上面这个开关接给消息操作行上的入口（每条消息都能对自己那条做选段校正），
+    // 离开页面自动撤掉——助手提示词预览页也渲染 ChatMessage，那里不该冒出这颗按钮
+    me.rerere.rikkahub.ui.components.message.rememberSelectionFixBinding { showSelectionFix = it }
+    // 本项目：气泡下方「手动二次生成」入口挂接（点击先弹重写建议弹窗，离开页面自动解绑）
+    me.rerere.rikkahub.ui.components.message.rememberManualAutoRewriteBinding { manualRewriteTargetId = it }
+    val oracleVm: me.rerere.rikkahub.ui.pages.chat.oracle.OracleVM = koinViewModel(
+        key = "oracle-${conversation.id}",
+        parameters = { parametersOf(conversation.id) },
+    )
+    // 本项目：输入框上方的节拍状态条与大纲状态要一直有内容：进页面就把节拍列表与大纲读进来（只读，不触发生成）
+    val beatPlan by oracleVm.beatPlan.collectAsStateWithLifecycle()
+    val storyOutline by oracleVm.outline.collectAsStateWithLifecycle()
+    LaunchedEffect(conversation.id) {
+        oracleVm.loadBeatPlan()
+        oracleVm.loadOutline()
+    }
     val hazeState = rememberHazeState()
     var showFilesSheet by remember { mutableStateOf(false) }
     val attachmentPickerActions = rememberChatAttachmentPickerActions(
@@ -305,8 +345,7 @@ private fun ChatPageContent(
         }.orEmpty()
     }
 
-    // 列表滚到标题栏下面时才显示胶囊背景，空页面或在顶部时按钮直接浮在背景上
-    // 概览页有自己的列表，切过去后跟着它判断
+    // 概览页有自己的列表状态
     val previewListState = rememberLazyListState()
     val chatScrollAnchor = remember(setting.displaySetting.chatScrollMode) {
         ChatScrollAnchorState(followReply = setting.displaySetting.chatScrollMode == ChatScrollMode.FOLLOW_REPLY)
@@ -327,7 +366,15 @@ private fun ChatPageContent(
         color = MaterialTheme.colorScheme.background,
         modifier = Modifier.fillMaxSize()
     ) {
-        AssistantBackground(setting = setting, modifier = Modifier.hazeSource(hazeState))
+        // custom: 角色立绘背景（实现在 CharacterArtBackground.kt，未开启/未命中时内部原样委派回 AssistantBackground）
+        CharacterArtBackground(
+            setting = setting,
+            conversation = conversation,
+            modifier = Modifier.hazeSource(hazeState),
+            generating = loadingJob != null,
+            // 往上翻阅时按视口中心那一轮切换立绘（源仓库 scrollMatch）
+            listState = chatListState,
+        )
         Scaffold(
             topBar = {
                 TopBar(
@@ -338,7 +385,9 @@ private fun ChatPageContent(
                     bigScreen = bigScreen,
                     drawerState = drawerState,
                     hazeState = hazeState,
-                    showCapsuleBackground = listScrolledUnderTopBar,
+                    // 顶部三个按钮不跟随滚动变底色：用户明确要「滑动时不要变」。
+                    // 胶囊底色原本是「列表掠过标题栏时淡入一层磨砂」，在深色主题下看着就是发黑。
+                    showCapsuleBackground = false,
                     onNewChat = {
                         navigateToChatPage(navController)
                     },
@@ -364,7 +413,40 @@ private fun ChatPageContent(
                 val voiceState by vm.voiceSession.state.collectAsStateWithLifecycle()
                 val backgroundTasks by vm.backgroundTasks.collectAsStateWithLifecycle()
                 var showBackgroundTasks by remember { mutableStateOf(false) }
-                if (showBackgroundTasks) {
+                // 本项目：只留两个低调入口（剧情助手面板 / 选段校正），不抢输入框的视觉重心
+                Column {
+                    // 本项目：输入框上方一行——左边是拍状态条，右边两个低调入口
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            me.rerere.rikkahub.ui.components.message.BeatPlanBar(
+                                plan = beatPlan,
+                                onOpen = { showBeatPlanSheet = true },
+                                onAdvance = { oracleVm.advanceBeat() },
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.padding(end = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            me.rerere.rikkahub.ui.components.message.SubtleOverlayButton(
+                                icon = HugeIcons.AiPhone01,
+                                label = "小手机",
+                                onClick = {
+                                    oracleVm.loadBeatPlan()
+                                    oracleVm.loadOutline()
+                                    oracleVm.loadAdvisorHistory()
+                                    oracleVm.loadStoryHistory()
+                                    oracleVm.refreshSavedDrama()
+                                    showOracleSheet = true
+                                },
+                            )
+                        }
+                    }
+                    if (showBackgroundTasks) {
                     BackgroundTasksSheet(
                         tasks = backgroundTasks,
                         onStop = vm::stopBackgroundTask,
@@ -421,14 +503,20 @@ private fun ChatPageContent(
                         inputState.clearInput()
                     },
                     onUpdateChatModel = vm::setChatModel,
+                    // 本项目：聊天页快捷切换辅助模型
+                    onUpdateAdvanceModel = vm::setAdvanceModel,
                     onUpdateAssistant = vm::updateAssistant,
                     onMoreClick = {
                         showFilesSheet = true
                     },
                 )
+                }
             },
             containerColor = Color.Transparent,
         ) { innerPadding ->
+            androidx.compose.runtime.CompositionLocalProvider(
+                me.rerere.rikkahub.ui.components.richtext.LocalTextSelectionEpoch provides textSelectionEpoch,
+            ) {
             ChatList(
                 innerPadding = innerPadding,
                 conversation = conversation,
@@ -498,7 +586,41 @@ private fun ChatPageContent(
                 onConversationSystemPromptChange = { newPrompt ->
                     vm.updateConversationSystemPrompt(newPrompt)
                 },
+                // 本项目：只有开启「按出场角色切背景」时才允许点气泡进沉浸模式
+                onAssistantMessageTap = if (assistant.useCharacterBackground) {
+                    {
+                        textSelectionEpoch++
+                        immersiveChrome = true
+                    }
+                } else {
+                    null
+                },
             )
+            }
+        }
+
+        // 本项目：沉浸模式——把立绘背景再铺满一层盖住整页（顶栏/输入栏都在它下面）
+        if (immersiveChrome) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                CharacterArtBackground(
+                    setting = setting,
+                    conversation = conversation,
+                    modifier = Modifier.fillMaxSize(),
+                    generating = false,
+                    listState = chatListState,
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            textSelectionEpoch++
+                            immersiveChrome = false
+                        },
+                )
+            }
         }
 
         RikkaConfirmDialog(
@@ -528,6 +650,137 @@ private fun ChatPageContent(
                 attachmentPickerActions = attachmentPickerActions,
                 onStartVoiceMode = onStartVoiceMode,
                 onDismiss = { showFilesSheet = false },
+            )
+        }
+
+        // 本项目：剧情助手面板（小剧场 / 剧情助手 / 工坊）
+        // 宿主容器：下面这两个 SheetOverlay 的父级就是这个 Surface 内部的 Box（material3 的
+        // Surface 是 Box(propagateMinConstraints = true)），它们在 Scaffold 之后、与 Scaffold
+        // 同级，所以 fillMaxSize 的蒙版能盖住整页；不要挪进 bottomBar/topBar 的槽位里。
+        if (showOracleSheet) {
+            me.rerere.rikkahub.ui.components.message.OracleSheet(
+                vm = oracleVm,
+                onOpenAssistantPrompt = {
+                    showOracleSheet = false
+                    navController.navigate(
+                        me.rerere.rikkahub.Screen.AssistantPrompt(assistant.id.toString())
+                    )
+                },
+                onDismiss = { showOracleSheet = false },
+            )
+        }
+
+        // 本项目：节拍列表独立弹层（输入框上方的状态条点开；空列表时可新增节拍、去参谋或故事大纲）
+        if (showBeatPlanSheet) {
+            me.rerere.rikkahub.ui.components.message.BeatPlanSheet(
+                plan = beatPlan,
+                outline = storyOutline,
+                onDismiss = { showBeatPlanSheet = false },
+                onJump = oracleVm::jumpToBeat,
+                onMoveBeat = oracleVm::moveBeat,
+                onAddBeat = oracleVm::addBeat,
+                onUpdateBeat = oracleVm::updateBeat,
+                onRemoveBeat = oracleVm::removeBeat,
+                onIntensity = oracleVm::setIntensity,
+                onOpenAdvisor = {
+                    showBeatPlanSheet = false
+                    oracleVm.loadAdvisorHistory()
+                    oracleVm.loadOutline()
+                    showAdvisor = true
+                },
+                onOpenOutline = {
+                    showBeatPlanSheet = false
+                    oracleVm.loadOutline()
+                    oracleVm.loadOutlineAdvisorHistory()
+                    outlineReturnTo = "beat_plan"
+                    showOutlineSheet = true
+                },
+            )
+        }
+
+        // 本项目：故事大纲独立弹层（核心梗 + 长按拖动排序情节列表 + 大纲参谋）
+        if (showOutlineSheet) {
+            me.rerere.rikkahub.ui.components.message.OutlineSheet(
+                vm = oracleVm,
+                onDismiss = {
+                    val back = outlineReturnTo
+                    outlineReturnTo = ""
+                    showOutlineSheet = false
+                    when (back) {
+                        "beat_plan" -> showBeatPlanSheet = true
+                        "advisor" -> showAdvisor = true
+                    }
+                },
+                onOpenBeatAdvisor = {
+                    outlineReturnTo = ""
+                    showOutlineSheet = false
+                    oracleVm.loadAdvisorHistory()
+                    showAdvisor = true
+                },
+                onOpenAssistantPrompt = {
+                    outlineReturnTo = ""
+                    showOutlineSheet = false
+                    navController.navigate(
+                        me.rerere.rikkahub.Screen.AssistantPrompt(assistant.id.toString())
+                    )
+                },
+            )
+        }
+
+        // 本项目：剧情参谋独立弹层（顶部可直接切换当前大纲情节及一键「下一个」）
+        if (showAdvisor) {
+            me.rerere.rikkahub.ui.components.message.AdvisorSheet(
+                vm = oracleVm,
+                // 参谋是从节拍列表进来的：收掉它就回节拍列表
+                onDismiss = {
+                    showAdvisor = false
+                    showBeatPlanSheet = true
+                },
+                onOpenBeatPlan = { showBeatPlanSheet = true },
+                onOpenOutline = {
+                    showAdvisor = false
+                    oracleVm.loadOutline()
+                    oracleVm.loadOutlineAdvisorHistory()
+                    outlineReturnTo = "advisor"
+                    showOutlineSheet = true
+                },
+                onOpenAssistantPrompt = {
+                    showAdvisor = false
+                    navController.navigate(
+                        me.rerere.rikkahub.Screen.AssistantPrompt(assistant.id.toString())
+                    )
+                },
+            )
+        }
+
+        // 本项目：手动二次生成重写建议弹窗（留空按默认逻辑，填写则纳入用户建议）
+        manualRewriteTargetId?.let { targetId ->
+            me.rerere.rikkahub.ui.components.message.ManualAutoRewriteDialog(
+                onDismiss = { manualRewriteTargetId = null },
+                onConfirm = { suggestion ->
+                    manualRewriteTargetId = null
+                    vm.autoRewriteAtMessage(targetId, suggestion)
+                },
+            )
+        }
+
+        // 本项目：AI校正 / 手动校正——气泡长按划选哪条就改哪条；没指定则是最后一条助手回复
+        val fixTarget = me.rerere.rikkahub.ui.components.message.SelectionFixRequest
+            .resolve(conversation.currentMessages)
+        if (showSelectionFix && fixTarget != null) {
+            me.rerere.rikkahub.ui.components.message.SelectionFixSheet(
+                vm = oracleVm,
+                messageId = fixTarget.id,
+                rawText = fixTarget.parts
+                    .filterIsInstance<me.rerere.ai.ui.UIMessagePart.Text>()
+                    .joinToString("") { it.text },
+                initialSelection = me.rerere.rikkahub.ui.components.message.SelectionFixRequest.initialSelection,
+                mode = me.rerere.rikkahub.ui.components.message.SelectionFixRequest.mode,
+                sessionId = me.rerere.rikkahub.ui.components.message.SelectionFixRequest.sessionId,
+                onDismiss = {
+                    showSelectionFix = false
+                    oracleVm.resetFix()
+                },
             )
         }
     }

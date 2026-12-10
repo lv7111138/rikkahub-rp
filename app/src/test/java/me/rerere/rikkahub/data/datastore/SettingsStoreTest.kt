@@ -206,7 +206,12 @@ class SettingsStoreTest {
     @Test
     fun `a deleted built-in assistant stays deleted and the selection moves to a remaining one`() = runBlocking {
         val store = open().store
-        val (removed, kept) = DEFAULT_ASSISTANTS
+        val removed = DEFAULT_ASSISTANTS.first()
+        // 本项目：默认内置助手精简为 1 个，测试删除内置助手时先补充一个自定义助手再删内置项
+        val kept = DEFAULT_ASSISTANTS.getOrNull(1) ?: me.rerere.rikkahub.data.model.Assistant(name = "Custom Kept").also { custom ->
+            store.awaitLoaded()
+            store.update { it.copy(assistants = it.assistants + custom) }
+        }
         store.awaitLoaded()
         store.selectAssistant(removed.id)
 

@@ -1,10 +1,6 @@
 package me.rerere.rikkahub.ui.components.richtext
 
 import android.content.ClipData
-import android.net.Uri
-import androidx.activity.compose.ManagedActivityResultLauncher
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -57,7 +53,6 @@ import kotlinx.datetime.toLocalDateTime
 import me.rerere.bettertext.highlight.HighlightTextColorPalette
 import me.rerere.bettertext.highlight.buildHighlightText
 import me.rerere.bettertext.highlight.CodeHighlighter
-import me.rerere.bettertext.highlight.rememberHighlightedCode
 import me.rerere.bettertext.text.BetterText
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowDown01
@@ -83,7 +78,7 @@ import me.rerere.ui.webview.WebViewContentCache
 import me.rerere.ui.webview.rememberWebViewState
 import kotlin.time.Clock
 
-private const val COLLAPSE_LINES = 10
+internal const val CODE_BLOCK_COLLAPSE_LINES = 10
 private val PREVIEWABLE_LANGUAGES = setOf("html", "svg")
 
 @Composable
@@ -111,26 +106,26 @@ fun HighlightCodeBlock(
         mutableStateOf(false)
     }
 
-    var isExpanded by remember(settings.displaySetting.codeBlockAutoCollapse) {
-        mutableStateOf(!settings.displaySetting.codeBlockAutoCollapse)
+    val autoCollapse = settings.displaySetting.codeBlockAutoCollapse
+    var isExpanded by remember(autoCollapse) {
+        mutableStateOf(!autoCollapse)
     }
     val autoWrap = settings.displaySetting.codeBlockAutoWrap
     val showLineNumbers = settings.displaySetting.showLineNumbers
+    // 本项目：按需注册文件保存器，避免滚动经过大量代码块时反复操作 ActivityResultRegistry
+    var pendingSaveFileName by remember { mutableStateOf<String?>(null) }
 
-    val createDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("*/*")
-    ) { uri: Uri? ->
-        uri?.let {
-            scope.launch(Dispatchers.IO) {
-                try {
-                    context.contentResolver.openOutputStream(it, "wt")?.use { outputStream ->
-                        outputStream.write(code.toByteArray(Charsets.UTF_8))
-                    }
-                } catch (e: Exception) {
-                    e.printStackTrace()
+    pendingSaveFileName?.let { fileName ->
+        OnDemandCreateDocumentEffect(
+            mimeType = "*/*",
+            fileName = fileName,
+            onWrite = { uri ->
+                context.contentResolver.openOutputStream(uri, "wt")?.use { outputStream ->
+                    outputStream.write(code.toByteArray(Charsets.UTF_8))
                 }
-            }
-        }
+            },
+            onFinished = { pendingSaveFileName = null },
+        )
     }
 
     Column(
@@ -150,7 +145,7 @@ fun HighlightCodeBlock(
                 scope = scope,
                 clipboardManager = clipboardManager,
                 code = code,
-                createDocumentLauncher = createDocumentLauncher,
+                onSaveFile = { fileName -> pendingSaveFileName = fileName },
                 navController = navController,
                 completeCodeBlock = completeCodeBlock,
                 previewMode = previewMode,
@@ -181,16 +176,18 @@ fun HighlightCodeBlock(
                 }
                 else -> {
                     val textStyle = LocalTextStyle.current.merge(style)
-                    val codeLines = remember(code) { code.lines() }
-                    val collapsedCode = remember(codeLines) { codeLines.take(COLLAPSE_LINES).joinToString("\n") }
-                    val displayCode = if (isExpanded) code else collapsedCode
-                    val displayLines = remember(displayCode) { displayCode.lines() }
+                    // 本项目：仅开启自动折叠时单次扫描计算折叠前缀，避免对每个代码块无条件 split lines
+                    val collapseInfo = remember(code, autoCollapse) {
+                        if (autoCollapse) collapseCodePreview(code, CODE_BLOCK_COLLAPSE_LINES) else code to false
+                    }
+                    val displayCode = if (isExpanded || !autoCollapse) code else collapseInfo.first
+                    val canCollapse = autoCollapse && collapseInfo.second
 
                     // 如果显示行号且自动换行，需要逐行渲染以保持对齐
                     when {
                         showLineNumbers && autoWrap -> {
                             CodeBlockWithLineNumbersWrapped(
-                                displayLines = displayLines,
+                                displayCode = displayCode,
                                 language = language,
                                 textStyle = textStyle,
                                 colorPalette = colorPalette,
@@ -199,12 +196,12 @@ fun HighlightCodeBlock(
                         else -> {
                             CodeBlockDefault(
                                 displayCode = displayCode,
-                                displayLines = displayLines,
                                 language = language,
                                 textStyle = textStyle,
                                 colorPalette = colorPalette,
                                 autoWrap = autoWrap,
                                 showLineNumbers = showLineNumbers,
+                                animateCollapse = canCollapse,
                                 scrollState = scrollState,
                             )
                         }
@@ -212,7 +209,7 @@ fun HighlightCodeBlock(
 
                     Spacer(Modifier.height(4.dp))
                     // 代码折叠按钮
-                    if (settings.displaySetting.codeBlockAutoCollapse && codeLines.size > COLLAPSE_LINES) {
+                    if (canCollapse) {
                         Box(
                             modifier = Modifier
                                 .onClick {
@@ -253,19 +250,22 @@ fun HighlightCodeBlock(
 
 @Composable
 private fun CodeBlockWithLineNumbersWrapped(
-    displayLines: List<String>,
+    displayCode: String,
     language: String,
     textStyle: TextStyle,
     colorPalette: HighlightTextColorPalette,
 ) {
-    val lineNumberWidth = remember(displayLines.size) {
-        displayLines.size.toString().length
+    // 本项目：整块异步高亮一次再按行切片，避免每行重复调用高亮引擎阻塞主线程
+    val highlighted = rememberAsyncHighlightedCode(displayCode, language, colorPalette)
+    val highlightedLines = remember(highlighted) { splitAnnotatedStringByLines(highlighted) }
+    val lineNumberWidth = remember(highlightedLines.size) {
+        highlightedLines.size.toString().length
     }
     val codeStyle = codeTextStyle(textStyle)
     // 行号用普通的 Text，不参与选择；每行代码是一个 BetterText，选中多行时以换行连接
     SelectableContent {
         Column {
-            displayLines.forEachIndexed { index, line ->
+            highlightedLines.forEachIndexed { index, line ->
                 Row(
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -279,7 +279,7 @@ private fun CodeBlockWithLineNumbersWrapped(
                         modifier = Modifier.padding(end = 8.dp)
                     )
                     BetterText(
-                        text = rememberHighlightedCode(line, language, colorPalette),
+                        text = line,
                         style = codeStyle,
                         modifier = Modifier.weight(1f)
                     )
@@ -292,14 +292,15 @@ private fun CodeBlockWithLineNumbersWrapped(
 @Composable
 private fun CodeBlockDefault(
     displayCode: String,
-    displayLines: List<String>,
     language: String,
     textStyle: TextStyle,
     colorPalette: HighlightTextColorPalette,
     autoWrap: Boolean,
     showLineNumbers: Boolean,
+    animateCollapse: Boolean,
     scrollState: ScrollState,
 ) {
+    val highlighted = rememberAsyncHighlightedCode(displayCode, language, colorPalette)
     Row(
         modifier = Modifier.then(
             if (autoWrap) {
@@ -309,32 +310,34 @@ private fun CodeBlockDefault(
             }
         )
     ) {
-        // 行号列
+        // 行号列：整列合为一个 Text，避免百行代码块在滚动入屏时创建上百个独立 Text 节点
         if (showLineNumbers) {
-            val lineNumberWidth = remember(displayLines.size) {
-                displayLines.size.toString().length
-            }
-            Column(
-                modifier = Modifier.padding(end = 8.dp)
-            ) {
-                displayLines.forEachIndexed { index, _ ->
-                    Text(
-                        text = (index + 1).toString().padStart(lineNumberWidth, ' '),
-                        fontSize = textStyle.fontSize,
-                        lineHeight = textStyle.lineHeight,
-                        fontFamily = JetbrainsMono,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                        softWrap = false,
-                    )
+            val lineNumbersText = remember(displayCode) {
+                val count = countCodeLines(displayCode)
+                val width = count.toString().length
+                buildString(count * (width + 1)) {
+                    for (i in 1..count) {
+                        if (i > 1) append('\n')
+                        append(i.toString().padStart(width, ' '))
+                    }
                 }
             }
+            Text(
+                text = lineNumbersText,
+                fontSize = textStyle.fontSize,
+                lineHeight = textStyle.lineHeight,
+                fontFamily = JetbrainsMono,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                softWrap = false,
+                modifier = Modifier.padding(end = 8.dp),
+            )
         }
 
         // 代码列：在横向滚动里宽度不受限，不会折行；自动换行时按可用宽度折行
         SelectableContent {
             BetterText(
-                text = rememberHighlightedCode(displayCode, language, colorPalette),
-                modifier = Modifier.animateContentSize(),
+                text = highlighted,
+                modifier = if (animateCollapse) Modifier.animateContentSize() else Modifier,
                 style = codeTextStyle(textStyle),
             )
         }
@@ -357,7 +360,7 @@ private fun HighlightCodeActions(
     scope: CoroutineScope,
     clipboardManager: Clipboard,
     code: String,
-    createDocumentLauncher: ManagedActivityResultLauncher<String, Uri?>,
+    onSaveFile: (String) -> Unit,
     navController: Navigator,
     completeCodeBlock: Boolean = true,
     previewMode: Boolean = false,
@@ -411,7 +414,7 @@ private fun HighlightCodeActions(
                             "svg" -> "svg"
                             else -> "txt"
                         }
-                        createDocumentLauncher.launch(
+                        onSaveFile(
                             "code_${
                                 Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
                             }.$extension"

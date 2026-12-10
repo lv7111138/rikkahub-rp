@@ -35,17 +35,23 @@ class ToasterState internal constructor(
         message: String,
         type: ToastType = ToastType.Normal,
         duration: Duration = DefaultDuration,
+        action: ToastAction? = null,
     ) {
-        enqueue(message, type, duration)
+        enqueue(message, type, duration, action)
     }
 
     /** 显示一条进行中的提示（如「正在保存」），不会自动消失，操作结束后调用返回句柄的 [ToastHandle.dismiss] 收起。 */
     fun showProgress(message: String): ToastHandle {
-        return ToastHandle(this, enqueue(message, ToastType.Normal, Duration.INFINITE))
+        return ToastHandle(this, enqueue(message, ToastType.Normal, Duration.INFINITE, null))
     }
 
-    private fun enqueue(message: String, type: ToastType, duration: Duration): ToastItem {
-        val item = ToastItem(id = nextId.getAndIncrement(), message = message, type = type)
+    private fun enqueue(
+        message: String,
+        type: ToastType,
+        duration: Duration,
+        action: ToastAction? = null,
+    ): ToastItem {
+        val item = ToastItem(id = nextId.getAndIncrement(), message = message, type = type, action = action)
         items.add(item)
         // 超出可见数量时让最早的先退出
         items.filter { it.visibleState.targetState }
@@ -80,10 +86,21 @@ class ToastHandle internal constructor(
     fun dismiss() = state.dismiss(item)
 }
 
+/**
+ * toast 上的一个动作按钮（例如「去查看」跳转到条目所在页面）。
+ *
+ * 有动作的 toast 建议给更长的 [ToasterState.show] `duration`，让用户来得及点。
+ */
+class ToastAction(
+    val label: String,
+    val onClick: () -> Unit,
+)
+
 internal class ToastItem(
     val id: Long,
     val message: String,
     val type: ToastType,
+    val action: ToastAction? = null,
 ) {
     val visibleState = MutableTransitionState(false).apply { targetState = true }
     var job: Job? = null

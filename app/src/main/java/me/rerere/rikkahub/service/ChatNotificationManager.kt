@@ -42,6 +42,9 @@ class ChatNotificationManager(
     private val settingsStore: SettingsStore,
 ) {
     private val isForeground = MutableStateFlow(false)
+
+    /** 已经弹出的「生成完成」通知 id（聊天 1 / 剧情助手 2）：回到前台时统一撤掉 */
+    private val doneNotificationIds = ConcurrentHashMap.newKeySet<Int>()
     private val liveUpdateLastSentAt = ConcurrentHashMap<Uuid, Long>()
 
     init {
@@ -50,7 +53,13 @@ class ChatNotificationManager(
             ProcessLifecycleOwner.get().lifecycle.addObserver(
                 LifecycleEventObserver { _, event ->
                     when (event) {
-                        Lifecycle.Event.ON_START -> isForeground.value = true
+                        Lifecycle.Event.ON_START -> {
+                            isForeground.value = true
+                            // 用户直接切回应用（没点通知）时，顶上的完成通知也要撤掉，
+                            // 否则同一件事会一直挂着，直到用户手动划掉
+                            cancelDoneNotifications()
+                        }
+
                         Lifecycle.Event.ON_STOP -> isForeground.value = false
                         else -> {}
                     }
@@ -62,6 +71,7 @@ class ChatNotificationManager(
                 when (event) {
                     is AppEvent.ChatGenerationUpdate -> handleGenerationUpdate(event)
                     is AppEvent.ChatGenerationEnded -> handleGenerationEnded(event)
+                    is AppEvent.OracleGenerationEnded -> handleOracleEnded(event)
                     else -> {}
                 }
             }
@@ -94,11 +104,13 @@ class ChatNotificationManager(
     private fun sendGenerationDoneNotification(
         conversationId: Uuid,
         senderName: String,
-        contentPreview: String
+        contentPreview: String,
+        notificationId: Int = 1,
     ) {
+        doneNotificationIds.add(notificationId)
         context.sendNotification(
             channelId = CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID,
-            notificationId = 1
+            notificationId = notificationId
         ) {
             title = senderName
             content = contentPreview
@@ -175,5 +187,37 @@ class ChatNotificationManager(
             conversationIntent(context, conversationId.toString()),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+    }
+    /**
+     * 剧情助手生成完成的通知。
+     *
+     * 只在**后台**发：前台时结果就在眼前，再弹一条纯属打扰。
+     * 开关沿用「生成完成通知」那一个（`enableNotificationOnMessageGeneration`），
+     * 不给用户再多一个要记得开的选项。
+     */
+    private fun handleOracleEnded(event: AppEvent.OracleGenerationEnded) {
+        if (isForeground.value) return
+        if (!settingsStore.settingsFlow.value.displaySetting.enableNotificationOnMessageGeneration) return
+        sendGenerationDoneNotification(
+            conversationId = event.conversationId,
+            senderName = event.title,
+            contentPreview = event.contentPreview,
+            // 独立 id：别把聊天那条完成通知顶掉
+            notificationId = 2,
+        )
+    }
+
+    /**
+     * 撤掉所有「生成完成」通知。
+     *
+     * 只撤我们自己发的完成通知（聊天 1 / 剧情助手 2），不动 Live Update —— 那个在生成结束时
+     * 本来就由 [handleGenerationEnded] 收掉了。
+     */
+    private fun cancelDoneNotifications() {
+        if (doneNotificationIds.isEmpty()) return
+        doneNotificationIds.forEach { id ->
+            runCatching { context.cancelNotification(id) }
+        }
+        doneNotificationIds.clear()
     }
 }

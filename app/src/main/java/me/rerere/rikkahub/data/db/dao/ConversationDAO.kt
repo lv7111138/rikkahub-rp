@@ -9,6 +9,7 @@ import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 import me.rerere.rikkahub.data.db.entity.ConversationEntity
 import me.rerere.rikkahub.data.repository.LightConversationEntity
+import me.rerere.rikkahub.data.repository.RollingSummaryRow
 
 @Dao
 interface ConversationDAO {
@@ -123,6 +124,37 @@ interface ConversationDAO {
 
     @Query("UPDATE conversationentity SET suggestions = :chatSuggestions WHERE id = :id")
     suspend fun updateChatSuggestions(id: String, chatSuggestions: String)
+
+    // 本项目：滚动压缩摘要（Migration_32_33 新增列），只读写这一列
+    @Query("SELECT rolling_summary FROM conversationentity WHERE id = :id")
+    suspend fun getRollingSummary(id: String): String?
+
+    @Query("UPDATE conversationentity SET rolling_summary = :rollingSummary WHERE id = :id")
+    suspend fun updateRollingSummary(id: String, rollingSummary: String)
+
+    // 本项目：摘要管理页（只取列表要用的四列，不读整份会话）
+    @Query(
+        "SELECT id, title, rolling_summary AS rollingSummary, update_at AS updateAt " +
+            "FROM conversationentity WHERE rolling_summary != '' ORDER BY update_at DESC"
+    )
+    fun observeRollingSummaries(): Flow<List<RollingSummaryRow>>
+
+    @Query("UPDATE conversationentity SET rolling_summary = '' WHERE id = :id")
+    suspend fun clearRollingSummary(id: String)
+
+    // 本项目：拍列表（Migration_34_35 新增列），只读写这一列
+    @Query("SELECT beat_plan FROM conversationentity WHERE id = :id")
+    suspend fun getBeatPlan(id: String): String?
+
+    @Query("UPDATE conversationentity SET beat_plan = :beatPlan WHERE id = :id")
+    suspend fun updateBeatPlan(id: String, beatPlan: String)
+
+    // 本项目：参谋会话历史（Migration_35_36 新增列）
+    @Query("SELECT beat_advisor_history FROM conversationentity WHERE id = :id")
+    suspend fun getBeatAdvisorHistory(id: String): String?
+
+    @Query("UPDATE conversationentity SET beat_advisor_history = :history WHERE id = :id")
+    suspend fun updateBeatAdvisorHistory(id: String, history: String)
 
     @Query(
         "UPDATE conversationentity SET config = :config, mode_injection_ids = :modeInjectionIds, lorebook_ids = :lorebookIds, workspace_cwd = :workspaceCwd WHERE id = :id"

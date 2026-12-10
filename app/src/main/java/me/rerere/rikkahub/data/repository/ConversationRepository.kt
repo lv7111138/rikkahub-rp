@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import me.rerere.ai.ui.UIMessage
+import me.rerere.rikkahub.data.ai.BeatPlanRegistry
 import me.rerere.rikkahub.data.datastore.ConversationSortOrder
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.dao.ConversationDAO
@@ -327,8 +328,21 @@ class ConversationRepository(
 
     suspend fun updateConversation(conversation: Conversation) {
         database.withTransaction {
+            // 本项目：整行 @Update 不认识 rolling_summary 列，保存前把库里已有的摘要带回去，
+            // 否则会话每保存一次就会把后台压缩写好的摘要覆盖成空串
+            val entity = conversationToConversationEntity(conversation)
+            val storedRollingSummary = conversationDAO.getRollingSummary(conversation.id.toString())
+            // 本项目：拍列表 / 参谋历史同理，它们只由 BeatPlanRepository 写，不能在这里被清空
+            val storedBeatPlan = conversationDAO.getBeatPlan(conversation.id.toString())
+            val storedAdvisorHistory = conversationDAO.getBeatAdvisorHistory(conversation.id.toString())
             conversationDAO.update(
-                conversationToConversationEntity(conversation)
+                entity
+                    .let { if (storedRollingSummary.isNullOrEmpty()) it else it.copy(rollingSummary = storedRollingSummary) }
+                    .let { if (storedBeatPlan.isNullOrEmpty()) it else it.copy(beatPlan = storedBeatPlan) }
+                    .let {
+                        if (storedAdvisorHistory.isNullOrEmpty()) it
+                        else it.copy(beatAdvisorHistory = storedAdvisorHistory)
+                    }
             )
             // 删除旧的节点，插入新的节点
             messageNodeDAO.deleteByConversation(conversation.id.toString())
@@ -412,6 +426,13 @@ class ConversationRepository(
         conversationEntity: ConversationEntity,
         messageNodes: List<MessageNode>
     ): Conversation {
+        // 本项目：拍列表已迁移至独立表 beat_plan_store，conversationentity.beat_plan 仅为旧库遗留列。
+        // 仅在内存注册表尚无该会话记录且旧列非空时兜底登记，绝不能用空值/旧列覆盖或清空 BeatPlanRegistry。
+        if (BeatPlanRegistry.get(conversationEntity.id) == null) {
+            BeatPlanRepository.decodeBeatPlan(conversationEntity.beatPlan)
+                .takeIf { it.isActive }
+                ?.let { BeatPlanRegistry.put(conversationEntity.id, it) }
+        }
         return Conversation(
             id = Uuid.parse(conversationEntity.id),
             title = conversationEntity.title,

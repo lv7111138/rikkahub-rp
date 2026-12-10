@@ -17,7 +17,7 @@
   <string name="about_page_version">Version</string>
   <string name="about_page_website">Website</string>
   <string name="add">Hinzufügen</string>
-  <string name="app_name">RikkaHub</string>
+  <string name="app_name">RikkaHub RP</string>
   <string name="asr_button_content_description">Spracherkennung</string>
   <string name="asr_button_stop">Stopp</string>
   <string name="assistant_page_image_url">Bild-URL</string>
@@ -771,7 +771,7 @@
   <string name="setting_model_page_ocr_prompt_vars">Variablen: Bilddaten: {images}</string>
   <string name="setting_model_page_prompt">Prompt</string>
   <string name="setting_model_page_reset_to_default">Auf Standard zurücksetzen</string>
-  <string name="setting_model_page_enable_suggestion">Chat-Vorschläge aktivieren</string>
+  <string name="setting_model_page_enable_suggestion">Chat-Vorschläge aktivieren (separate Anfrage)</string>
   <string name="setting_model_page_enable_auto_title">Gesprächstitel automatisch generieren</string>
   <string name="setting_model_page_suggestion_model">Modell für Chat-Vorschläge</string>
   <string name="setting_model_page_suggestion_model_desc">Modell, das zum Generieren von Gesprächsvorschlägen verwendet wird. Wenn nicht festgelegt, wird das schnelle Modell verwendet</string>

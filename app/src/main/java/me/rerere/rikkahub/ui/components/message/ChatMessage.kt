@@ -27,7 +27,6 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.contentColorFor
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -78,11 +77,15 @@ import me.rerere.hugeicons.stroke.Video01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.ai.transformers.displayLayerRegexes
 import me.rerere.rikkahub.data.model.AssistantAffectScope
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.replaceRegexes
+import me.rerere.rikkahub.data.ai.removeSceneTags
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.richtext.SelectableContent
+import me.rerere.rikkahub.ui.components.richtext.SelectedBubbleText
+import me.rerere.rikkahub.ui.components.richtext.SelectionFixMode
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.ui.components.richtext.buildMarkdownPreviewHtml
 import me.rerere.rikkahub.ui.components.ui.ChainOfThought
@@ -123,6 +126,8 @@ fun ChatMessage(
     onClearTranslation: (UIMessage) -> Unit = {},
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
+    /** 本项目：点击助手回复气泡（仅在「按出场角色切背景」开启时由调用方提供） */
+    onAssistantMessageTap: (() -> Unit)? = null,
 ) {
     val message = node.messages[node.selectIndex]
     if (message.isContextCheckpoint) {
@@ -198,6 +203,11 @@ fun ChatMessage(
                 onToolApproval = onToolApproval,
                 onToolAnswer = onToolAnswer,
                 onUserMessageClick = if (message.role == MessageRole.USER) onEdit else null,
+                onAssistantMessageTap = if (message.role == MessageRole.ASSISTANT) onAssistantMessageTap else null,
+                // 本项目：长按气泡划选文字的菜单里直接发起「AI校正 / 手动校正」（生成中禁用，免得流式偏移变化）
+                onFixSelection = if (SelectionFixRequest.attached && !loading) {
+                    { selected, mode -> SelectionFixRequest.openWithSelection(message.id, selected, mode) }
+                } else null,
             )
 
             message.translation?.let { translation ->
@@ -308,6 +318,8 @@ private fun MessagePartsBlock(
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onUserMessageClick: (() -> Unit)? = null,
+    onAssistantMessageTap: (() -> Unit)? = null,
+    onFixSelection: ((SelectedBubbleText, SelectionFixMode) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     // 消息输出HapticFeedback
@@ -335,14 +347,17 @@ private fun MessagePartsBlock(
             }
         }
     }
-    LaunchedEffect(settings.displaySetting) {
-        snapshotFlow { partsState }
-            .debounce(50.milliseconds)
-            .collect { parts ->
-                if (parts.isNotEmpty() && loading && settings.displaySetting.enableMessageGenerationHapticEffect) {
-                    hapticFeedback.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+    // 本项目：仅在当前消息正在生成且开启震动反馈时启动 snapshotFlow，避免列表每条静态消息各挂一个协程
+    if (loading && settings.displaySetting.enableMessageGenerationHapticEffect) {
+        LaunchedEffect(Unit) {
+            snapshotFlow { partsState }
+                .debounce(50.milliseconds)
+                .collect { currentParts ->
+                    if (currentParts.isNotEmpty()) {
+                        hapticFeedback.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                    }
                 }
-            }
+        }
     }
 
     // Render parts in original order (group thinking/tool as chain-of-thought)
@@ -414,53 +429,55 @@ private fun MessagePartsBlock(
                     is UIMessagePart.Text -> {
                         // 只有正在生成的最后一段文字可能停在没写完的语法上
                         val streamingText = loading && block.index == parts.lastIndex
+                        // 本项目：缓存去标签与显示层正则替换结果，避免重组时重复扫描正文
+                        val renderedContent = remember(part.text, assistant?.regexes, streamingText, role) {
+                            resolveMessageDisplayText(
+                                rawText = part.text,
+                                role = role,
+                                assistant = assistant,
+                                streaming = streamingText,
+                            )
+                        }
                         val textContent = @Composable {
                             if (role == MessageRole.USER) {
                                 ChatMessageBubble(
                                     role = role,
                                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = settings.displaySetting.bubbleOpacity),
                                     onClick = { onUserMessageClick?.invoke() },
-                                    // 用户气泡不占满整行，和助手的回复错开
-                                    modifier = Modifier
-                                        .padding(start = 24.dp)
-                                        .animateContentSize(),
+                                    // 用户气泡不占满整行，和助手的回复错开（静态消息不挂 animateContentSize 减少滚动测量开销）
+                                    modifier = Modifier.padding(start = 24.dp),
                                 ) {
                                     MarkdownBlock(
-                                        content = part.text.replaceRegexes(
-                                            assistant = assistant,
-                                            scope = AssistantAffectScope.USER,
-                                            visual = true,
-                                        ),
+                                        content = renderedContent,
                                         onClickCitation = handleClickCitation
                                     )
                                 }
                             } else {
                                 if (settings.displaySetting.showAssistantBubble) {
-                                    val content = part.text.replaceRegexes(
-                                        assistant = assistant,
-                                        scope = AssistantAffectScope.ASSISTANT,
-                                        visual = true,
-                                    )
+                                    // 本项目：保留 .removeSceneTags() 与 displayRegexes(...)，同时接入上游按段落拆气泡
                                     val splitByParagraph = settings.displaySetting.splitAssistantBubbleByParagraph
                                     // 拆成多个气泡只影响显示，消息本身还是一条
-                                    val paragraphs = remember(content, splitByParagraph) {
+                                    val paragraphs = remember(renderedContent, splitByParagraph) {
                                         if (splitByParagraph) {
-                                            splitMarkdownParagraphs(content).ifEmpty { listOf(content) }
+                                            splitMarkdownParagraphs(renderedContent).ifEmpty { listOf(renderedContent) }
                                         } else {
-                                            listOf(content)
+                                            listOf(renderedContent)
                                         }
                                     }
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         paragraphs.fastForEachIndexed { index, paragraph ->
                                             key(index) {
+                                                val streamingParagraph = streamingText && index == paragraphs.lastIndex
                                                 ChatMessageBubble(
                                                     role = role,
                                                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
-                                                    modifier = Modifier.animateContentSize(),
+                                                    modifier = if (streamingParagraph) Modifier.animateContentSize() else Modifier,
+                                                    // 本项目：点了助手气泡就进沉浸模式（只在切背景开启时由上层传进来）
+                                                    onClick = onAssistantMessageTap,
                                                 ) {
                                                     MarkdownBlock(
                                                         content = paragraph,
-                                                        streaming = streamingText && index == paragraphs.lastIndex,
+                                                        streaming = streamingParagraph,
                                                         onClickCitation = handleClickCitation,
                                                     )
                                                 }
@@ -469,22 +486,18 @@ private fun MessagePartsBlock(
                                     }
                                 } else {
                                     MarkdownBlock(
-                                        content = part.text.replaceRegexes(
-                                            assistant = assistant,
-                                            scope = AssistantAffectScope.ASSISTANT,
-                                            visual = true,
-                                        ),
+                                        content = renderedContent,
                                         streaming = streamingText,
                                         onClickCitation = handleClickCitation,
-                                        modifier = Modifier
-                                            .animateContentSize()
+                                        modifier = if (streamingText) Modifier.animateContentSize() else Modifier,
                                     )
                                 }
                             }
                         }
 
                         // Markdown 由 BetterText 渲染，要用它自己的选择容器；生成中也可以选择
-                        SelectableContent {
+                        // 本项目：长按选字菜单加入「选段校正」入口
+                        SelectableContent(onFixSelection = onFixSelection) {
                             textContent()
                         }
                     }
@@ -603,7 +616,12 @@ private fun ChatMessageBubble(
             .background(color)
             .then(
                 if (onClick != null) {
-                    Modifier.clickable(interactionSource = interactionSource, indication = ripple(), onClick = onClick)
+                    // indication = null：气泡点击不要涟漪（深色气泡上那层白闪非常刺眼）
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = onClick,
+                    )
                 } else {
                     Modifier
                 },
@@ -686,4 +704,31 @@ private fun ChatMessageCitations(annotations: List<UIMessageAnnotation>) {
             }
         }
     }
+}
+
+
+/** 显示层文本整理（去场景标签 + 显示层正则），供消息渲染与后台缓存预热共用，确保缓存键完全一致。 */
+internal fun resolveMessageDisplayText(
+    rawText: String,
+    role: MessageRole,
+    assistant: me.rerere.rikkahub.data.model.Assistant?,
+    streaming: Boolean,
+): String {
+    val affectScope = if (role == MessageRole.USER) AssistantAffectScope.USER else AssistantAffectScope.ASSISTANT
+    return rawText.removeSceneTags().replaceRegexes(
+        // 用户消息的正则在你发送/编辑时就已落库替换过，
+        // 这里只补「仅视觉」那一层；流式分支保持默认脚本
+        regexes = displayRegexes(assistant, streaming),
+        scope = affectScope,
+        visual = true,
+    )
+}
+
+/** 显示层脚本：流式时正文还没落库，默认脚本照跑；落库之后只跑 `visualOnly`，避免同一段文字被替换两次。 */
+private fun displayRegexes(
+    assistant: me.rerere.rikkahub.data.model.Assistant?,
+    streaming: Boolean,
+): List<me.rerere.rikkahub.data.model.AssistantRegex> {
+    val regexes = assistant?.regexes.orEmpty()
+    return if (streaming) regexes else regexes.displayLayerRegexes()
 }

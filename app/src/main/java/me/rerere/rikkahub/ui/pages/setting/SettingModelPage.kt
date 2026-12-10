@@ -12,6 +12,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
@@ -30,6 +31,7 @@ import me.rerere.hugeicons.stroke.AiBrain01
 import me.rerere.hugeicons.stroke.AiEditing
 import me.rerere.hugeicons.stroke.Brain02
 import me.rerere.hugeicons.stroke.BubbleChat
+import me.rerere.hugeicons.stroke.Bubbles
 import me.rerere.hugeicons.stroke.ScanText
 import me.rerere.hugeicons.stroke.Translate
 import me.rerere.hugeicons.stroke.Zap
@@ -140,6 +142,12 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
         providers = settings.providers,
         type = ModelType.CHAT,
     )
+    // 本项目：剧情助手系的推进模型（留空 = 跟随快速模型）
+    val advanceModel = rememberModelListState(
+        modelId = settings.advanceModelId,
+        providers = settings.providers,
+        type = ModelType.CHAT,
+    )
     val translateModel = rememberModelListState(
         modelId = settings.translateModeId,
         providers = settings.providers,
@@ -201,12 +209,31 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
                     },
                     headlineContent = { Text(stringResource(R.string.setting_model_page_enable_auto_title)) },
                 )
+                // 「对话建议（独立请求）」的总闸：只管每轮额外发一次请求生成建议（ChatService.generateSuggestion），
+                // **不影响**正文模型顺带输出的行动选项 —— 那个只由助手的 suggestionsEnabled 决定。
                 switchItem(
                     checked = settings.enableSuggestion,
                     onCheckedChange = {
                         vm.updateSettings { latest -> latest.copy(enableSuggestion = it) }
                     },
                     headlineContent = { Text(stringResource(R.string.setting_model_page_enable_suggestion)) },
+                )
+            }
+        }
+        // 本项目：剧情助手系（拍列表起草 / 小剧场 / 参谋 / 场景 / 选段校正 / 设定摘要）用的模型
+        item {
+            val containerColor = MaterialTheme.colorScheme.secondaryContainer
+            val contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+            CardGroup {
+                modelItem(
+                    icon = HugeIcons.AiEditing,
+                    title = R.string.setting_model_page_advance_model,
+                    description = R.string.setting_model_page_advance_model_desc,
+                    state = advanceModel,
+                    iconContainerColor = containerColor,
+                    iconContentColor = contentColor,
+                    placeholder = R.string.setting_model_page_advance_model_follow_fast,
+                    onClear = { vm.updateSettings { latest -> latest.copy(advanceModelId = null) } },
                 )
             }
         }
@@ -268,6 +295,9 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
 
     ModelListSheet(state = chatModel) {
         vm.updateSettings { latest -> latest.copy(chatModelId = it.id) }
+    }
+    ModelListSheet(state = advanceModel) {
+        vm.updateSettings { latest -> latest.copy(advanceModelId = it.id) }
     }
     ModelListSheet(state = fastModel) {
         vm.updateSettings { latest -> latest.copy(fastModelId = it.id) }

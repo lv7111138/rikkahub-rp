@@ -7,6 +7,7 @@ import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.Tool
 import me.rerere.ai.core.sum
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.StreamChunkHandler
@@ -34,6 +35,9 @@ internal class AgentLoop(
 
     // 本轮的助手消息；新的一轮在第一次请求模型时才创建
     private var message: UIMessage?
+
+    // 本项目：记录最近一次 prepareStep 下发的工具表，支持按步动态追加载体工具并正常执行
+    private var activeStepTools: List<Tool> = request.tools
 
     init {
         val last = request.messages.lastOrNull()
@@ -89,7 +93,10 @@ internal class AgentLoop(
         appendPendingParts()
         val current = message
         val step = hooks.prepareStep(if (current == null) history else history + current)
-        val params = step.params.copy(tools = request.tools)
+        // 本项目：prepareStep 返回非空 tools 时优先采用（如工具载体封装模式），为空时回落 request.tools
+        val effectiveTools = step.params.tools.ifEmpty { request.tools }
+        activeStepTools = effectiveTools
+        val params = step.params.copy(tools = effectiveTools)
         // 只带着追加内容创建的消息还没有模型 id
         val base = current?.let { it.copy(modelId = it.modelId ?: params.model.id) } ?: UIMessage(
             role = MessageRole.ASSISTANT,
@@ -220,7 +227,9 @@ internal class AgentLoop(
         errorOutput("[${e.javaClass.name}] ${e.message}\n${e.stackTraceToString()}")
     }
 
-    private fun findTool(name: String) = request.tools.find { it.name == name }
+    // 本项目：优先查找当前步骤下发的工具，再回落到 request.tools
+    private fun findTool(name: String) =
+        activeStepTools.find { it.name == name } ?: request.tools.find { it.name == name }
 
     private suspend fun update(updated: UIMessage) {
         message = updated

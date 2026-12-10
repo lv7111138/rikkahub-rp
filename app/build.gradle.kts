@@ -9,8 +9,6 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
-    alias(libs.plugins.google.services)
-    alias(libs.plugins.firebase.crashlytics)
     alias(libs.plugins.baselineprofile)
 }
 
@@ -23,11 +21,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "me.rerere.rikkahub"
+        applicationId = "io.github.lv7111138.rikkahub.rp"
         minSdk = 26
         targetSdk = 37
-        versionCode = 201
-        versionName = "3.3.4"
+        versionCode = 1
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -110,8 +108,21 @@ android {
         compose = true
         buildConfig = true
     }
+    testOptions {
+        unitTests {
+            // 纯 JVM 单元测试中 android.util.Log 等调用返回默认值而非抛异常
+            // （滚动压缩的判定函数会写 RollingDiagnostics，纯逻辑单测要能直接调它）
+            isReturnDefaultValues = true
+        }
+    }
     sourceSets {
         getByName("androidTest").assets.srcDirs("$projectDir/schemas")
+    }
+    // 单测里 android.util.Log 默认会抛 "not mocked"：召回服务（data/memory）的路径上带着
+    // 日志（"没有嵌入模型 → 直接不召回"那条要求就是要记日志），这里让未实现的 android 方法
+    // 返回默认值而不是抛异常，跟其他 JVM 单测一样只测纯逻辑。
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
     androidResources {
         generateLocaleConfig = true
@@ -219,11 +230,6 @@ dependencies {
     implementation(libs.androidx.navigation3.ui)
     implementation(libs.androidx.lifecycle.viewmodel.navigation3)
     implementation(libs.androidx.material3.adaptive.navigation3)
-
-    // Firebase
-    implementation(platform(libs.firebase.bom))
-    implementation(libs.firebase.analytics)
-    implementation(libs.firebase.crashlytics)
 
     // DataStore
     implementation(libs.androidx.datastore.preferences)

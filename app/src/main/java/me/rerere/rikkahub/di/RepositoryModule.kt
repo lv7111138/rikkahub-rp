@@ -4,13 +4,18 @@ import android.content.Context
 import me.rerere.rikkahub.data.files.ChatDraftStore
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.repository.BeatPlanRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.repository.DramaSceneRepository
 import me.rerere.rikkahub.data.repository.FavoriteRepository
 import me.rerere.rikkahub.data.repository.FilesRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.data.repository.GenMediaRepository
+import me.rerere.rikkahub.data.repository.HistoryFragmentRepository
 import me.rerere.rikkahub.data.repository.MediaCreationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.data.repository.RollingContextRepository
+import me.rerere.rikkahub.data.repository.RollingSummaryAdminRepository
 import me.rerere.rikkahub.data.repository.TranslationHistoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.skills.SkillManager
@@ -35,6 +40,31 @@ val repositoryModule = module {
 
     single {
         MemoryRepository(get())
+    }
+
+    // 本项目：按对话的滚动压缩摘要（conversationentity.rolling_summary）
+    single {
+        RollingContextRepository(get())
+    }
+
+    // 本项目：滚动压缩原文碎片（history_fragment，Migration_37_38）
+    single {
+        HistoryFragmentRepository(get())
+    }
+
+    // 本项目：剧情助手的拍列表 / 参谋历史（conversationentity.beat_plan / beat_advisor_history）
+    single {
+        BeatPlanRepository(get(), get())
+    }
+
+    // 本项目：小剧场留档（drama_scene）
+    single {
+        DramaSceneRepository(get(), get())
+    }
+
+    // 本项目：滚动摘要管理页（列出所有带摘要的会话 / 单列清空）
+    single {
+        RollingSummaryAdminRepository(get(), get())
     }
 
     single {
