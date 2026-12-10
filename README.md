@@ -21,37 +21,29 @@ Built on top of upstream RikkaHub's Material 3 Expressive UI, multi-provider sup
 - **Macro Engine**: Dynamic macro substitution and variable persistence (`setvar`/`getvar`, cache-friendly time macros, etc.) integrated into prompts and worldbooks.
 - **Rolling Context Compression & Local Hybrid Recall**: Background four-section rolling summaries that keep full chat history visible while replacing older turns in API payloads, paired with local vector + BM25 + optional rerank recall of compressed excerpts.
 - **Off-stage Narrative Assistants**:
-  - **Story QA**, **Beat Advisor & Beat Plan**, **Story Outline & Outline Advisor**, **Drama Scene** (Moments / Forum / Diary / Danmaku), and **Selection Fix** (partial message polishing).
+  - **Story Assistant**, **Beat Advisor & Beat Plan**, **Story Outline & Outline Advisor**, **Drama Scene**, and **Selection Fix** (manual / AI revision).
   - **Inline Action Options** and optional two-pass **Auto-Rewrite** (draft → critique → rewrite) stored as message branches.
 - **Roleplay Presentation**: Dialogue/narration text colorization and dynamic character sprite/scene backgrounds.
-- **Zero Telemetry & Clean Build**: Firebase Analytics/Crashlytics and upstream auto-update/sponsor endpoints have been removed. No `google-services.json` is required to build.
+- **Zero Telemetry**: Firebase Analytics/Crashlytics and upstream auto-update/sponsor endpoints have been completely removed.
 
 For detailed usage instructions (in Chinese), see [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
 
-## 🛠️ Building from Source
+## 📦 Installation
 
-No `google-services.json` or external secrets are needed for debug builds.
+Download the latest APK from the [Releases](https://github.com/lv7111138/rikkahub-rp/releases) page. This app uses a separate package name and can be installed side-by-side with the official RikkaHub app.
 
-- **Requirements**: JDK 17+, Android SDK (compileSdk 37), Android Studio or Gradle CLI.
-- **Clone & Build Debug APK**:
-  ```bash
-  git clone https://github.com/lv7111138/rikkahub-rp.git
-  cd rikkahub-rp
-  ./gradlew :app:assembleGithubDebug
-  ```
-- **Run Unit Tests**:
-  ```bash
-  ./gradlew :app:testGithubDebugUnitTest
-  ```
-- **Release Signing (Optional)**:
-  Create a `local.properties` file in the project root with your own keystore credentials:
-  ```properties
-  storeFile=/path/to/your.keystore
-  storePassword=your_store_password
-  keyAlias=your_key_alias
-  keyPassword=your_key_password
-  ```
-  Then run `./gradlew :app:assembleGithubRelease`.
+<details>
+<summary>Build from Source (Optional)</summary>
+
+Requires JDK 17+ and Android SDK (`compileSdk 37`). No `google-services.json` is required.
+
+```bash
+git clone https://github.com/lv7111138/rikkahub-rp.git
+cd rikkahub-rp
+./gradlew :app:assembleGithubDebug
+```
+
+</details>
 
 ## 🙏 Acknowledgements & Upstream
 

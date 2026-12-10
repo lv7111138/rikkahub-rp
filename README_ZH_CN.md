@@ -21,37 +21,29 @@
 - **宏引擎**：支持动态宏渲染与变量持久化（`setvar`/`getvar`、缓存友好时间宏等），贯穿提示词与世界书。
 - **滚动压缩与本地混合召回**：对话变长后后台生成四栏结构化滚动摘要，界面完整保留原文、请求自动替换为纪要；并支持本地向量 + BM25 + 可选精排（Rerank）混合检索早期原文碎片。
 - **戏外剧情辅助工具**：
-  - 支持 **剧情助手（问剧情）**、**剧情参谋与节拍列表**、**故事大纲与大纲参谋**、**小剧场**（朋友圈 / 论坛 / 日记 / 弹幕）以及 **选段校正**（局部精修）。
+  - 支持 **剧情助手**、**剧情参谋与节拍列表**、**故事大纲与大纲参谋**、**小剧场** 以及 **选段校正**（手动 / AI 修正）。
   - 支持 **内联行动选项** 与可选的两轮 **二次生成**（初稿 → 审稿分析 → 重写终稿，以多分支保存）。
 - **沉浸式展示**：支持对白与旁白染色、角色立绘动态背景切换。
-- **零遥测与无配置构建**：已彻底移除 Firebase Analytics / Crashlytics 依赖，并禁用上游官方自更新与赞助商接口；克隆仓库即可直接编译，无需 `google-services.json`。
+- **零遥测与隐私净化**：已彻底移除 Firebase Analytics / Crashlytics 依赖，并禁用上游官方自更新与赞助商接口。
 
 详细使用说明请查阅 [docs/USER_GUIDE.md](docs/USER_GUIDE.md)。
 
-## 🛠️ 从源码编译
+## 📦 下载安装
 
-Debug 构建无需 `google-services.json` 或任何私有密钥，克隆即可编译。
+前往本仓库的 [Releases](https://github.com/lv7111138/rikkahub-rp/releases) 页面下载最新 APK 安装即可。本应用使用独立包名，可与官方版 RikkaHub 共存。
 
-- **环境要求**：JDK 17+、Android SDK（`compileSdk 37`）、Android Studio 或 Gradle 命令行。
-- **克隆并编译 Debug APK**：
-  ```bash
-  git clone https://github.com/lv7111138/rikkahub-rp.git
-  cd rikkahub-rp
-  ./gradlew :app:assembleGithubDebug
-  ```
-- **运行单元测试**：
-  ```bash
-  ./gradlew :app:testGithubDebugUnitTest
-  ```
-- **Release 签名配置（可选）**：
-  在项目根目录创建 `local.properties` 并填入自有签名密钥信息：
-  ```properties
-  storeFile=/path/to/your.keystore
-  storePassword=your_store_password
-  keyAlias=your_key_alias
-  keyPassword=your_key_password
-  ```
-  随后执行 `./gradlew :app:assembleGithubRelease`。
+<details>
+<summary>从源码自行构建（开发者可选）</summary>
+
+环境要求：JDK 17+、Android SDK（`compileSdk 37`），无需 `google-services.json`。
+
+```bash
+git clone https://github.com/lv7111138/rikkahub-rp.git
+cd rikkahub-rp
+./gradlew :app:assembleGithubDebug
+```
+
+</details>
 
 ## 🙏 上游致谢
 
