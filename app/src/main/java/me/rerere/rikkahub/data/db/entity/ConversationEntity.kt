@@ -43,4 +43,7 @@ data class ConversationEntity(
     // 本项目：参谋会话历史（List<AdvisorMessage> 的 JSON，Migration_35_36 新增）
     @ColumnInfo("beat_advisor_history", defaultValue = "")
     val beatAdvisorHistory: String = "",
+    // 最后一条消息的摘要，保存会话时从消息里算出来，会话列表直接读它，不用加载消息
+    @ColumnInfo("preview", defaultValue = "")
+    val preview: String = "",
 )

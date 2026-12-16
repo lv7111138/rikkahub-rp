@@ -68,8 +68,8 @@ import me.rerere.rikkahub.utils.JsonInstant
         TranslationHistoryEntity::class,
         UsageRecordEntity::class,
     ],
-    // 本项目：自定义表已占用到 v40；合并上游 v33/v34 升到 v41；v42 新增 beat_plan_store.outline / outline_history
-    version = 42,
+    // 本项目：自定义表已占用到 v40；v41 合入上游 v33/v34；v42 新增 beat_plan_store.outline / outline_history；v43 合入上游 v35 ConversationEntity.preview
+    version = 43,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),

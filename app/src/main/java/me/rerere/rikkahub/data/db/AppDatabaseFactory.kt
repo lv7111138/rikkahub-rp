@@ -21,6 +21,7 @@ import me.rerere.rikkahub.data.db.migrations.Migration_38_39
 import me.rerere.rikkahub.data.db.migrations.Migration_39_40
 import me.rerere.rikkahub.data.db.migrations.Migration_40_41
 import me.rerere.rikkahub.data.db.migrations.Migration_41_42
+import me.rerere.rikkahub.data.db.migrations.Migration_42_43
 import me.rerere.rikkahub.data.db.migrations.Migration_6_7
 import java.io.File
 
@@ -56,6 +57,8 @@ internal object AppDatabaseFactory {
                 Migration_40_41,
                 // 本项目：故事大纲与大纲参谋历史列（v42）
                 Migration_41_42,
+                // 本项目：合入上游 ConversationEntity.preview 列与回填（v43）
+                Migration_42_43,
             )
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onOpen(db: SupportSQLiteDatabase) {

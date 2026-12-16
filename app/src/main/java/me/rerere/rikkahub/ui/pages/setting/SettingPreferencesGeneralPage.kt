@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToInt
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.FileEdit
+import me.rerere.rikkahub.IM_MODE_PREFERENCE
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.AUTO_COMPRESS_THRESHOLD_RANGE
@@ -85,7 +86,18 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                     "create_new_conversation_on_start",
                     false
                 )
+                var imMode by rememberSharedPreferenceBoolean(IM_MODE_PREFERENCE, false)
+                val navController = LocalNavController.current
                 CardGroup {
+                    switchItem(
+                        checked = imMode,
+                        onCheckedChange = {
+                            imMode = it
+                            navController.applyImMode(it)
+                        },
+                        supportingContent = { Text(stringResource(R.string.setting_page_im_mode_desc)) },
+                        headlineContent = { Text(stringResource(R.string.setting_page_im_mode)) },
+                    )
                     switchItem(
                         checked = createNewConversationOnStart,
                         onCheckedChange = { createNewConversationOnStart = it },
@@ -173,6 +185,12 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                             )
                         }
                     }
+                    switchItem(
+                        checked = displaySetting.swipeToConversationMap,
+                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(swipeToConversationMap = it)) },
+                        supportingContent = { Text(stringResource(R.string.setting_display_page_swipe_to_conversation_map_desc)) },
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_swipe_to_conversation_map_title)) },
+                    )
                 }
             }
 
