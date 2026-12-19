@@ -214,7 +214,7 @@ val dataSourceModule = module {
             // 默认 5 分钟会继续复用这条死连接，请求发出去收不到响应，只能等读超时或重启 App。
             .connectionPool(ConnectionPool(5, 30, TimeUnit.SECONDS))
             .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.MINUTES)
+            .readTimeout(30, TimeUnit.MINUTES)
             .writeTimeout(120, TimeUnit.SECONDS)
             .followSslRedirects(true)
             .followRedirects(true)
@@ -306,7 +306,7 @@ val dataSourceModule = module {
             engine {
                 config {
                     connectTimeout(20, TimeUnit.SECONDS)
-                    readTimeout(10, TimeUnit.MINUTES)
+                    readTimeout(30, TimeUnit.MINUTES)
                     writeTimeout(120, TimeUnit.SECONDS)
                     followSslRedirects(true)
                     followRedirects(true)
