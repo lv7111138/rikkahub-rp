@@ -361,7 +361,6 @@ class RouteActivity : ComponentActivity() {
                 LocalTTSState provides tts,
                 LocalASRState provides asr,
             ) {
-                TTSController()
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -684,6 +683,7 @@ class RouteActivity : ComponentActivity() {
                             }
                         }
                     )
+                    TTSController(modifier = Modifier.matchParentSize())
                     if (BuildConfig.DEBUG) {
                         Text(
                             text = "[开发模式]",
