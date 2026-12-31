@@ -86,6 +86,7 @@ import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getSelectedASRProvider
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.canForkFromCheckpoint
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.service.BackgroundShellStatus
 import me.rerere.rikkahub.service.ChatError
@@ -154,8 +155,9 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, as
     }
 
     // Clear input focus so popup transitions cannot reopen the keyboard.
-    LaunchedEffect(drawerState.isOpen) {
-        if (drawerState.isOpen) {
+    // isOpen 要等展开动画结束才变，期间键盘和光标手柄会盖在抽屉上；targetValue 在动画开始时就变（#2439）
+    LaunchedEffect(drawerState.targetValue) {
+        if (drawerState.targetValue == DrawerValue.Open) {
             focusManager.clearFocus(force = true)
             softwareKeyboardController?.hide()
         }
@@ -351,6 +353,14 @@ private fun ChatPageContent(
     LaunchedEffect(conversation.id) {
         oracleVm.loadBeatPlan()
         oracleVm.loadOutline()
+    }
+    // 等用户选择分支从哪里开始的消息
+    var forkingMessageId by remember { mutableStateOf<Uuid?>(null) }
+    val forkAt: (Uuid, Boolean) -> Unit = { messageId, fromLastCheckpoint ->
+        scope.launch {
+            val fork = vm.forkMessage(messageId, fromLastCheckpoint)
+            navigateToChatPage(navController, chatId = fork.id)
+        }
     }
     val hazeState = rememberHazeState()
     var showFilesSheet by remember { mutableStateOf(false) }
@@ -573,10 +583,15 @@ private fun ChatPageContent(
                     inputState.setContents(it.parts)
                 },
                 onForkMessage = {
-                    scope.launch {
-                        val fork = vm.forkMessage(message = it)
-                        navigateToChatPage(navController, chatId = fork.id)
+                    if (conversation.canForkFromCheckpoint(it.id)) {
+                        forkingMessageId = it.id
+                    } else {
+                        forkAt(it.id, false)
                     }
+                },
+                onQuote = {
+                    inputState.quoteText(it)
+                    inputState.focusRequester.requestFocus()
                 },
                 onDelete = {
                     if (loadingJob != null) {
@@ -669,6 +684,16 @@ private fun ChatPageContent(
             onDismiss = { showDeleteConfirm = false },
             text = { Text(stringResource(R.string.chat_page_delete_conversation_confirm)) },
         )
+
+        forkingMessageId?.let { messageId ->
+            ForkConversationDialog(
+                onDismiss = { forkingMessageId = null },
+                onFork = { fromLastCheckpoint ->
+                    forkingMessageId = null
+                    forkAt(messageId, fromLastCheckpoint)
+                },
+            )
+        }
 
         if (showFilesSheet) {
             ChatFilesPickerSheet(

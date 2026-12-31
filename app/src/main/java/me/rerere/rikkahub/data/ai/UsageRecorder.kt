@@ -28,6 +28,7 @@ enum class UsageSource {
     TRANSLATION,
     MEMORY,
     OCR,
+    TOOL_APPROVAL,
 
     // 本项目：剧情助手系（小剧场 / 问剧情 / 参谋 / 工坊 / 选段校正 / 设定摘要）
     ORACLE,

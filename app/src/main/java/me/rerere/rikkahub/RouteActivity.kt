@@ -41,6 +41,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
@@ -109,6 +111,7 @@ import me.rerere.rikkahub.ui.pages.extensions.skills.SkillsPage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspacePage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceDetailPage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceFileEditorPage
+import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceSandboxEditorPage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceSshEditorPage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceTerminalPage
 import me.rerere.workspace.WorkspaceStorageArea
@@ -337,8 +340,6 @@ class RouteActivity : ComponentActivity() {
         }
 
         val backStack = rememberNavBackStack(startScreen)
-        // 本项目：缓存 Navigator 实例，避免切回前台或设置变更重组时失效全树 LocalNavController
-        val navigator = remember(backStack) { Navigator(backStack) }
         val imMode by remember(backStack) { derivedStateOf { backStack.firstOrNull() == Screen.Home } }
         // IM 模式宽屏时首页和聊天页并排；返回键先关掉右侧的会话，和手机上从聊天页返回首页一致
         val listDetailStrategy = rememberListDetailSceneStrategy<NavKey>(
@@ -350,6 +351,19 @@ class RouteActivity : ComponentActivity() {
             while (pendingIntents.isNotEmpty()) {
                 handleIntent(pendingIntents.removeFirst())
             }
+        }
+
+        val focusManager = LocalFocusManager.current
+        val keyboardController = LocalSoftwareKeyboardController.current
+        val navigator = remember(backStack, focusManager, keyboardController) {
+            Navigator(
+                backStack = backStack,
+                // 退场动画期间旧页面还在组合里，输入框不会自己失焦，键盘会留在上一页上面（#2439）
+                onBeforePop = {
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
+                },
+            )
         }
 
         SharedTransitionLayout {
@@ -376,7 +390,7 @@ class RouteActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         sceneStrategies = listOf(listDetailStrategy),
                         // 同一帧内连续两次返回时 NavDisplay 的返回状态还没更新，会多回调一次，不加判断会把栈弹空
-                        onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
+                        onBack = { navigator.popBackStack() },
                         transitionSpec = {
                             if (backStack.size == 1) fadeIn() togetherWith fadeOut()
                             else {
@@ -662,6 +676,10 @@ class RouteActivity : ComponentActivity() {
                                 WorkspaceSshEditorPage(key.id)
                             }
 
+                            entry<Screen.WorkspaceSandboxEditor> { key ->
+                                WorkspaceSandboxEditorPage(key.id)
+                            }
+
                             entry<Screen.WorkspaceFileEditor> { key ->
                                 WorkspaceFileEditorPage(
                                     id = key.id,
@@ -934,6 +952,10 @@ sealed interface Screen : NavKey {
     /** [id] 为 null 时新建 */
     @Serializable
     data class WorkspaceSshEditor(val id: String? = null) : Screen
+
+    /** [id] 为 null 时新建 */
+    @Serializable
+    data class WorkspaceSandboxEditor(val id: String? = null) : Screen
 
     @Serializable
     data class WorkspaceFileEditor(val id: String, val area: String, val path: String) : Screen

@@ -16,6 +16,8 @@ class TransformerContext(
     val settings: Settings,
     val processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
     val workspaceCwd: String? = null,
+    /** 这次请求带了读取附件的工具，长附件可以只附开头一段 */
+    val canReadDocuments: Boolean = false,
     /** 本项目移植件：内联行动选项要写回对应会话，transformer 里没有别处能拿到 id。 */
     val conversationId: String? = null,
     /** 本项目：本轮是否已由工具载体封装历史与拍列表（避免重复追加到外层「继续。」）。 */
@@ -74,6 +76,7 @@ suspend fun List<UIMessage>.transforms(
     settings: Settings,
     processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
     workspaceCwd: String? = null,
+    canReadDocuments: Boolean = false,
     conversationId: String? = null,
     kunlunCarrierApplied: Boolean = false,
     baseSystemMessageId: Uuid? = null,
@@ -85,6 +88,7 @@ suspend fun List<UIMessage>.transforms(
         settings = settings,
         processingStatus = processingStatus,
         workspaceCwd = workspaceCwd,
+        canReadDocuments = canReadDocuments,
         conversationId = conversationId,
         kunlunCarrierApplied = kunlunCarrierApplied,
         baseSystemMessageId = baseSystemMessageId,

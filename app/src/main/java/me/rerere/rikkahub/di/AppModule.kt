@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.di
 
+import android.content.Context
 import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
@@ -9,6 +10,7 @@ import me.rerere.rikkahub.data.ai.context.RollingContextManager
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.event.AppEventBus
+import me.rerere.rikkahub.data.files.DocumentReader
 import me.rerere.rikkahub.data.memory.HistoryFragmentService
 import me.rerere.rikkahub.data.memory.createJiebaTermTokenizer
 import me.rerere.rikkahub.data.memory.createJiebaTokenizer
@@ -102,6 +104,8 @@ val appModule = module {
         )
     }
 
+    single { DocumentReader(cacheDir = get<Context>().cacheDir) }
+
     single {
         ChatToolFactory(
             context = get(),
@@ -112,6 +116,7 @@ val appModule = module {
             skillManager = get(),
             workspaceRepository = get(),
             backgroundShellManager = get(),
+            documentReader = get(),
         )
     }
 
@@ -131,6 +136,7 @@ val appModule = module {
             memoryRepository = get(),
             templateTransformer = get(),
             workspaceRepository = get(),
+            documentReader = get(),
             rollingContext = get(),
             beatPlanRepository = get(),
         )
@@ -187,6 +193,7 @@ val appModule = module {
             // 会话可能还只在内存里（新对话未落库），剧情助手三个功能都靠这一步兜底
             inMemoryConversation = { id -> get<ChatService>().getConversation(id) },
             appEventBus = get(),
+
         )
     }
 
@@ -201,6 +208,7 @@ val appModule = module {
             memoryConsolidationScheduler = get(),
             translationHandler = get(),
             metaGenerator = get(),
+            toolApprovalReviewer = get(),
             mcpManager = get(),
             filesManager = get(),
             folderRepository = get(),

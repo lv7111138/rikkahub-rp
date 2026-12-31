@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.data.datastore
 
+import me.rerere.ai.provider.ChatGPTRegistration
+import me.rerere.ai.provider.ProviderSetting
+
 /** 读盘后和每次修改后都要过一遍，保证内存里的设置始终是规整的。 */
 internal fun Settings.normalized(): Settings =
     copy(
@@ -7,7 +10,41 @@ internal fun Settings.normalized(): Settings =
         suggestionPrompt = me.rerere.rikkahub.data.ai.prompts.upgradeLegacySuggestionPrompt(suggestionPrompt),
         // 本项目：盘里若还是未手改过的旧内置压缩提示词，升级为「超限简写早期事件而非删除」版本
         compressPrompt = me.rerere.rikkahub.data.ai.prompts.upgradeLegacyCompressPrompt(compressPrompt),
-    ).let { it.withBuiltInDefaults().withoutInvalidReferences().withValuesInRange() }
+    ).let {
+        it.withBuiltInDefaults()
+            .withoutInvalidReferences()
+            .withValuesInRange()
+            .withoutLegacyChatGPTCredentials()
+            .withProviderChatGPTRegistrations()
+    }
+
+// 提供商正在用的注册都记一份，提供商删掉以后还能沿用
+private fun Settings.withProviderChatGPTRegistrations(): Settings =
+    providers.filterIsInstance<ProviderSetting.ChatGPT>()
+        .mapNotNull { it.registration }
+        .fold(this) { settings, registration -> settings.withChatGPTRegistration(registration) }
+
+/** 记下 [registration]，已有同一个 `client_id` 的就替换 */
+internal fun Settings.withChatGPTRegistration(registration: ChatGPTRegistration): Settings = copy(
+    chatGPTRegistrations = chatGPTRegistrations.filterNot { it.clientId == registration.clientId } + registration
+)
+
+/** [provider] 可以直接登录回去的 ChatGPT 账号，它上次用的排在最前，其余按最近使用排序 */
+fun Settings.chatGPTAccountsFor(provider: ProviderSetting.ChatGPT): List<ChatGPTRegistration> =
+    (listOfNotNull(provider.registration) + chatGPTRegistrations.asReversed()).distinctBy { it.clientId }
+
+// 旧版本借用 Codex CLI 的 client_id 登录，拿到的凭据在官方接口上不能用，需要重新登录。旧备份里也可能有
+internal fun Settings.withoutLegacyChatGPTCredentials(): Settings =
+    mapChatGPTProviders { if (it.registration == null) it.copy(credential = null) else it }
+
+/**
+ * 去掉 ChatGPT 的登录凭据，用于设置离开本机的场合（备份、同步、推送给 Web 端）：
+ * OpenAI 要求 token 只能保存在用户自己的设备上。没有密钥的注册信息保留，恢复后可以直接重新登录。
+ */
+internal fun Settings.withoutChatGPTCredentials(): Settings = mapChatGPTProviders { it.copy(credential = null) }
+
+private fun Settings.mapChatGPTProviders(transform: (ProviderSetting.ChatGPT) -> ProviderSetting): Settings =
+    copy(providers = providers.map { if (it is ProviderSetting.ChatGPT) transform(it) else it })
 
 internal fun Settings.withBuiltInDefaults(): Settings {
     var providers = this.providers.ifEmpty { DEFAULT_PROVIDERS }.toMutableList()

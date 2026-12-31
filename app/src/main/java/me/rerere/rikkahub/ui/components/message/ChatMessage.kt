@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.LinkAnnotation
@@ -114,6 +115,7 @@ fun ChatMessage(
     loading: Boolean = false,
     model: Model? = null,
     assistant: Assistant? = null,
+    firstMessage: Boolean = false,
     lastMessage: Boolean = false,
     onFork: () -> Unit,
     onRegenerate: () -> Unit,
@@ -129,11 +131,13 @@ fun ChatMessage(
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     /** 本项目：点击助手回复气泡（仅在「按出场角色切背景」开启时由调用方提供） */
     onAssistantMessageTap: (() -> Unit)? = null,
+    onQuote: ((String) -> Unit)? = null,
 ) {
     val message = node.messages[node.selectIndex]
     if (message.isContextCheckpoint) {
         ChatMessageContextCheckpoint(
             message = message,
+            hasEarlierMessages = !firstMessage,
             onEdit = onEdit,
             onDelete = onDelete,
             modifier = modifier,
@@ -190,26 +194,31 @@ fun ChatMessage(
                 )
             }
         }
+        val workspaceId = assistant?.workspaceId?.toString()
         CompositionLocalProvider(
             LocalTextStyle provides textStyle,
-            LocalWorkspaceId provides assistant?.workspaceId?.toString(),
+            LocalWorkspaceId provides workspaceId,
+            LocalUriHandler provides rememberWorkspaceUriHandler(workspaceId),
         ) {
-            MessagePartsBlock(
-                assistant = assistant,
-                role = message.role,
-                parts = message.parts,
-                annotations = message.annotations,
-                loading = loading,
-                model = model,
-                onToolApproval = onToolApproval,
-                onToolAnswer = onToolAnswer,
-                onUserMessageClick = if (message.role == MessageRole.USER) onEdit else null,
-                onAssistantMessageTap = if (message.role == MessageRole.ASSISTANT) onAssistantMessageTap else null,
-                // 本项目：长按气泡划选文字的菜单里直接发起「AI校正 / 手动校正」（生成中禁用，免得流式偏移变化）
-                onFixSelection = if (SelectionFixRequest.attached && !loading) {
-                    { selected, mode -> SelectionFixRequest.openWithSelection(message.id, selected, mode) }
-                } else null,
-            )
+            val partsBlock = @Composable {
+                MessagePartsBlock(
+                    assistant = assistant,
+                    role = message.role,
+                    parts = message.parts,
+                    annotations = message.annotations,
+                    loading = loading,
+                    model = model,
+                    onToolApproval = onToolApproval,
+                    onToolAnswer = onToolAnswer,
+                    onUserMessageClick = if (message.role == MessageRole.USER) onEdit else null,
+                    onAssistantMessageTap = if (message.role == MessageRole.ASSISTANT) onAssistantMessageTap else null,
+                    // 本项目：长按气泡划选文字的菜单里直接发起「AI校正 / 手动校正」（生成中禁用，免得流式偏移变化）
+                    onFixSelection = if (SelectionFixRequest.attached && !loading) {
+                        { selected, mode -> SelectionFixRequest.openWithSelection(message.id, selected, mode) }
+                    } else null,
+                )
+            }
+            if (onQuote != null) QuotableContent(onQuote = onQuote, content = partsBlock) else partsBlock()
 
             message.translation?.let { translation ->
                 CollapsibleTranslationText(
@@ -388,7 +397,7 @@ private fun MessagePartsBlock(
                         collapsedSummary = if (isSingleStep) {
                             null
                         } else {
-                            { ThinkingStepsSummary(steps = block.steps, loading = loading) }
+                            { ThinkingStepsSummary(steps = block.steps, loading = loading, assistant = assistant) }
                         },
                         cardColors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
@@ -482,7 +491,9 @@ private fun MessagePartsBlock(
                                                 ChatMessageBubble(
                                                     role = role,
                                                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
-                                                    modifier = if (streamingParagraph) Modifier.animateContentSize() else Modifier,
+                                                    modifier = Modifier
+                                                        .then(if (splitByParagraph) Modifier.quotableParagraph(paragraph) else Modifier)
+                                                        .then(if (streamingParagraph) Modifier.animateContentSize() else Modifier),
                                                     // 本项目：点了助手气泡就进沉浸模式（只在切背景开启时由上层传进来）
                                                     onClick = onAssistantMessageTap,
                                                 ) {
